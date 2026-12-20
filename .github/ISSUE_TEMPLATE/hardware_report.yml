@@ -1,0 +1,27 @@
+name: Gigabyte Hardware Compatibility Report
+description: Submit WMI/HID/NVML `--self-test` diagnostics for a Gigabyte Gaming A16 SKU or BIOS revision
+title: "[Hardware]: "
+labels: ["hardware"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Exact Gigabyte Model, SKU, CPU & GPU
+      placeholder: "GIGABYTE GAMING A16 CVH (GA6CVH), Intel Core i5-13420H, NVIDIA RTX 5060 Laptop GPU"
+    validations:
+      required: true
+  - type: input
+    id: bios
+    attributes:
+      label: BIOS Version & Windows Build
+      placeholder: "BIOS FB06, Windows 11 24H2"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostic
+    attributes:
+      label: "`MyGiga.exe --self-test` Output"
+      render: json
+      description: "Run `.\\MyGiga.exe --self-test | Out-String` and paste the JSON report below."
+    validations:
+      required: true

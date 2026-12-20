@@ -1,0 +1,42 @@
+name: Bug Report
+description: Report a functional, UI, installer, or hardware interaction bug in MyGiga
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in **MyGiga**. Never attach private signing keys, `.env` files, or personal tokens.
+  - type: input
+    id: version
+    attributes:
+      label: MyGiga Version
+      placeholder: "2.0.0"
+    validations:
+      required: true
+  - type: input
+    id: sku
+    attributes:
+      label: Laptop Model, SKU & BIOS Revision
+      description: "Found at the top of `MyGiga.exe --self-test`"
+      placeholder: "GIGABYTE GAMING A16 CVH (GA6CVH) — BIOS FB06"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction Steps & Observed Behavior
+      placeholder: |
+        1. Launch MyGiga.exe ...
+        2. Switch to tab ...
+        3. Observed: ...
+    validations:
+      required: true
+  - type: textarea
+    id: selftest
+    attributes:
+      label: "`MyGiga.exe --self-test` Diagnostic Output"
+      render: json
+      placeholder: "Paste the output of `MyGiga.exe --self-test | Out-String`"
+    validations:
+      required: false

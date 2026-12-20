@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security or Hardware-Safety Vulnerability
+    url: https://github.com/aurelienclosson/MyGiga/blob/main/SECURITY.md
+    about: Report privilege, signature verification, or EC/thermal safety vulnerabilities privately per SECURITY.md.

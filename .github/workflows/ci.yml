@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  windows-rust:
+    name: Windows x64 Rust Workspace & Standalone Setup
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            crates/mygiga-installer -> target/installer-build
+
+      - name: Zero-secret & governance hygiene check
+        shell: pwsh
+        run: |
+          $forbidden = git ls-files | Where-Object {
+            $_ -match '(?i)\.(key|sec|pfx|p12|jks|keystore|pem)$' -or $_ -match '(^|/)\.env(\.|$)'
+          } | Where-Object { $_ -notmatch '\.env\.(example|sample)$' }
+          if ($forbidden) {
+            throw "Tracked secret or private key files detected: $($forbidden -join ', ')"
+          }
+          foreach ($required in @('LICENSE', 'NOTICE', 'TRADEMARK.md', 'CONTRIBUTING.md', 'SECURITY.md', 'minisign.pub', 'docs/architecture.md')) {
+            if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+              throw "Required open-source governance file missing: $required"
+            }
+          }
+
+      - name: Check formatting (main workspace & installer)
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo fmt --manifest-path crates/mygiga-installer/Cargo.toml --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Clippy lint (main workspace, 0 warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Unit tests (main workspace)
+        run: cargo test --workspace
+
+      - name: Clippy lint & unit tests (standalone installer workspace)
+        shell: pwsh
+        run: |
+          cargo clippy --manifest-path crates/mygiga-installer/Cargo.toml --target-dir target/installer-build --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path crates/mygiga-installer/Cargo.toml --target-dir target/installer-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build release binaries & verify embedded Setup payload
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1 -SkipTests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -ExecutionPolicy Bypass -File scripts/verify_release.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

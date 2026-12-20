@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/a16-hw",
+    "crates/a16-perf",
+    "crates/a16-app",
+]
+exclude = [
+    "crates/mygiga-installer",
+]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2021"
+authors = ["Aurélien Closson <aurelien@seaow.com>"]
+license = "PolyForm-Noncommercial-1.0.0"
+repository = "https://github.com/aurelienclosson/MyGiga"
+homepage = "https://github.com/aurelienclosson/MyGiga"
+publish = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+strip = true

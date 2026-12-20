@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package (e.g. v2.0.0)"
+        required: false
+        default: "v2.0.0"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package-windows:
+    name: Build & Stage MyGiga Windows x64 Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            crates/mygiga-installer -> target/installer-build
+
+      - name: Build & verify MyGiga.exe + MyGiga-Setup.exe
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -ExecutionPolicy Bypass -File scripts/verify_release.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload staged release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyGiga-windows-x64
+          path: |
+            dist/MyGiga.exe
+            dist/MyGiga-Setup.exe
+            dist/minisign.pub
+            dist/SHA256SUMS
+            dist/sign-release.ps1
+          if-no-files-found: error
+
+      - name: Create Draft GitHub Release (awaiting out-of-tree Bitwarden + Minisign .minisig upload)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          body: |
+            ### Cryptographic Verification (Zero-Trust Out-of-Tree Minisign)
+
+            Official releases are signed out-of-tree by **Aurélien Closson** via Bitwarden CLI (`bw`) + Minisign (`scripts/sign_release.ps1`) so private signing keys never touch CI runners.
+
+            - **Minisign Key ID**: `481DFBE96ADEDA3F`
+            - **Public Key (`minisign.pub`)**: `RWQ/2t5q6fsdSPNaaDUO+hdLt9GqzAJ0o+IBqDOPJ3rOyfEImkKcZy4d`
+
+            ```powershell
+            .\MyGiga-Setup.exe --verify-minisig .\MyGiga-Setup.exe --pubkey .\minisign.pub
+            .\MyGiga-Setup.exe --verify-minisig .\MyGiga.exe --pubkey .\minisign.pub
+            ```
+          files: |
+            dist/MyGiga.exe
+            dist/MyGiga-Setup.exe
+            dist/minisign.pub
+            dist/SHA256SUMS
