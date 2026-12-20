@@ -1,0 +1,47 @@
+[workspace]
+
+[package]
+name = "mygigainstaller"
+version = "2.0.0"
+description = "Standalone Material Design 3 graphical & silent installer, uninstaller, and pure-Rust Minisign verifier for MyGiga"
+authors = ["Aurélien Closson <aurelien@seaow.com>"]
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+repository = "https://github.com/aurelienclosson/MyGiga"
+homepage = "https://github.com/aurelienclosson/MyGiga"
+publish = false
+default-run = "MyGiga-Setup"
+
+[[bin]]
+name = "MyGiga-Setup"
+path = "src/main.rs"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+strip = true
+
+[dependencies]
+anyhow = "1.0"
+ct-codecs = "1.1"
+dirs = "5.0"
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+minisign = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }

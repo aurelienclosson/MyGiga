@@ -1,0 +1,50 @@
+[package]
+name = "mygigadesktop"
+version = "2.0.0"
+description = "MyGiga single-process native Material Design 3 desktop application"
+authors = ["Aurélien Closson <aurelien@seaow.com>"]
+edition = "2021"
+license = "PolyForm-Noncommercial-1.0.0"
+repository = "https://github.com/aurelienclosson/MyGiga"
+homepage = "https://github.com/aurelienclosson/MyGiga"
+publish = false
+default-run = "MyGiga"
+
+[[bin]]
+name = "MyGiga"
+path = "src/main.rs"
+
+[build-dependencies]
+winresource = "0.1"
+
+[dependencies]
+mygigacore = { path = "../../core" }
+anyhow = "1.0"
+base64 = "0.22"
+dirs = "5.0"
+eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+minisign-verify = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tray-icon = "0.19"
+wgpu = { version = "24.0", default-features = false, features = ["dx12", "wgsl"] }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Console",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+minisign = "0.8"
