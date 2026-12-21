@@ -18,6 +18,7 @@ import {
   buildLatestManifest,
   deployRelease,
   ensureArtifactSignature,
+  parseAndEncodeMinisignSig,
   sha256BufferHex,
 } from "../deploy_updates.mjs";
 import {
@@ -30,10 +31,25 @@ import {
 
 const SAMPLE_SIG_RAW = [
   "untrusted comment: signature from mygiga secret key",
-  "RWRRgC9NnntsobIqXhnCgAiv0UjhLCPj8taGs33BsukBY0yyl3r+H0U7AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-  "trusted comment: timestamp:1766232000\tfile:mygiga-windows-x64.exe\tversion:2.0.1",
+  "RUQ/2t5q6fsdSBWA/aTZu2yqn9ySW2L15E5ZRbyajoO8yqOhwII0eony0kMigQrTuNdz6GFeF2y2HXqLUNTk8VIRlWAEVX1lLgI=",
+  "trusted comment: timestamp:1766232000\tfile:mygiga-windows-x64.exe\tversion:2.1.0",
   "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA==",
 ].join("\n") + "\n";
+
+test("parseAndEncodeMinisignSig accepts both prehashed ED (RU...) and legacy Ed (RW...) blocks", () => {
+  const prehashed = parseAndEncodeMinisignSig(SAMPLE_SIG_RAW);
+  assert.ok(prehashed.normalized.includes("\nRUQ/"));
+  assert.ok(prehashed.base64.length > 0);
+
+  const legacyRaw = SAMPLE_SIG_RAW.replace("\nRUQ/", "\nRWQ/");
+  const legacy = parseAndEncodeMinisignSig(legacyRaw);
+  assert.ok(legacy.normalized.includes("\nRWQ/"));
+
+  assert.throws(
+    () => parseAndEncodeMinisignSig("untrusted comment: bad\nXXinvalid\ntrusted comment: t\nsig\n"),
+    /Malformed Minisign/
+  );
+});
 
 test("SSH remote key security accepts valid MyGiga channel keys and rejects traversals or other apps", () => {
   assert.equal(

@@ -47,8 +47,9 @@ export function sha256BufferHex(buf) {
 }
 
 /**
- * Validates that a Minisign `.sig` text contains a non-empty `untrusted comment:` header and `RW...` Ed25519/Blake2b block,
- * returning both normalized ASCII text and standard Base64 encoding for `latest.json`.
+ * Validates that a Minisign `.sig` text contains a non-empty `untrusted comment:` header,
+ * an `RU...` (prehashed `ED`) or `RW...` (legacy `Ed`) Ed25519 signature block, and a
+ * `trusted comment:` line, returning normalized ASCII text and Base64 encoding for `latest.json`.
  */
 export function parseAndEncodeMinisignSig(rawSigText) {
   if (typeof rawSigText !== "string") {
@@ -60,7 +61,14 @@ export function parseAndEncodeMinisignSig(rawSigText) {
     .map((l) => l.trimEnd())
     .filter((l) => l.trim().length > 0);
 
-  if (lines.length < 4 || !lines[0].startsWith("untrusted comment:") || !lines[1].startsWith("RW")) {
+  const hasValidSigPrefix =
+    lines.length >= 2 && (lines[1].startsWith("RU") || lines[1].startsWith("RW"));
+  if (
+    lines.length < 4 ||
+    !lines[0].startsWith("untrusted comment:") ||
+    !hasValidSigPrefix ||
+    !lines[2].startsWith("trusted comment:")
+  ) {
     throw new Error("Malformed Minisign .sig file (expected 4-line Minisign signature block)");
   }
   const normalized = `${lines.join("\n")}\n`;
