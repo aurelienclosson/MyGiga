@@ -1,18 +1,18 @@
 [package]
 name = "mygigadesktop"
-version = "2.0.0"
-description = "MyGiga single-process native Material Design 3 desktop application"
+version = "2.1.0"
+description = "MyGiga native hardware, cooling, overclocking, and Zero-Trust updater library for Flutter Desktop"
 authors = ["Aurélien Closson <aurelien@seaow.com>"]
 edition = "2021"
 license = "PolyForm-Noncommercial-1.0.0"
 repository = "https://github.com/aurelienclosson/MyGiga"
 homepage = "https://github.com/aurelienclosson/MyGiga"
 publish = false
-default-run = "MyGiga"
 
-[[bin]]
-name = "MyGiga"
-path = "src/main.rs"
+[lib]
+name = "mygigadesktop"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
 
 [build-dependencies]
 winresource = "0.1"
@@ -22,14 +22,12 @@ mygigacore = { path = "../../core" }
 anyhow = "1.0"
 base64 = "0.22"
 dirs = "5.0"
-eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 minisign-verify = "0.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
 tray-icon = "0.19"
-wgpu = { version = "24.0", default-features = false, features = ["dx12", "wgsl"] }
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",

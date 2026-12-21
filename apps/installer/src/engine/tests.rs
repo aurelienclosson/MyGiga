@@ -1,7 +1,8 @@
 //! Isolated unit tests for install/uninstall file layout, Windows 11 registry metadata formatting,
-//! production payload guard enforcement, and zero-host-mutation round-trips.
+//! `MGPKV1` bundle extraction/cleanup, deferred self-delete, and zero-host-mutation round-trips.
 
 use super::*;
+use crate::bundle::pack_entries;
 
 #[test]
 fn default_install_dirs_match_privilege_level() {
@@ -24,7 +25,7 @@ fn default_and_gui_install_options_enable_autostart_and_igpu_by_default() {
     assert!(!admin_defaults.unpin_gimate);
     assert!(admin_defaults.launch_after_install);
 
-    let gui_opts = crate::ui::build_gui_install_options(
+    let gui_opts = build_gui_install_options(
         PathBuf::from(r"C:\Program Files\MyGiga"),
         false,
         true,
@@ -50,7 +51,7 @@ fn uninstall_registry_metadata_matches_windows11_spec() {
     let dir = Path::new(r"C:\Program Files\MyGiga");
     let meta = format_uninstall_registry_metadata(dir, 5_654_016 + 2_100_000);
     assert_eq!(meta.display_name, "MyGiga");
-    assert_eq!(meta.display_version, "2.0.0");
+    assert_eq!(meta.display_version, "2.1.0");
     assert_eq!(meta.publisher, "MyGiga Project");
     assert_eq!(meta.display_icon, r"C:\Program Files\MyGiga\MyGiga.exe,0");
     assert_eq!(meta.install_location, r"C:\Program Files\MyGiga");
@@ -94,6 +95,7 @@ fn isolated_temp_install_and_uninstall_roundtrip_without_host_mutation() {
         register_uninstall: false,
         unpin_gimate: false,
         launch_after_install: false,
+        payload_path: None,
     };
 
     assert!(execute_install_internal(
@@ -108,7 +110,7 @@ fn isolated_temp_install_and_uninstall_roundtrip_without_host_mutation() {
 
     let inst_rep =
         execute_install_internal(&opts, true, &fake_pe, &fake_installer_src, false, |_, _| {})
-            .expect("Installation isolée réussie");
+            .expect("Isolated PE install succeeded");
 
     assert!(inst_rep.success);
     assert!(install_dir.join("MyGiga.exe").is_file());
@@ -127,17 +129,99 @@ fn isolated_temp_install_and_uninstall_roundtrip_without_host_mutation() {
         no_autostart: true,
         no_register: true,
         custom_config_dir: Some(fake_cfg_dir.clone()),
+        defer_uninstaller_self_delete: false,
     };
 
     let uninst_rep =
         execute_uninstall_internal(&uninst_opts, &fake_installer_src, false, |_, _| {})
-            .expect("Désinstallation isolée réussie");
+            .expect("Isolated uninstall succeeded");
 
     assert!(uninst_rep.success);
-    assert!(!install_dir.exists(), "Le dossier vide doit être nettoyé");
+    assert!(!install_dir.exists(), "Empty install dir must be removed");
     assert!(
         !fake_cfg_dir.exists(),
-        "Le dossier config factice doit être purgé"
+        "Fake config dir must be purged when purge_config is true"
+    );
+
+    let _ = fs::remove_dir_all(&root_tmp);
+}
+
+#[test]
+fn mgpk_bundle_install_and_deferred_uninstall_roundtrip() {
+    let root_tmp = std::env::temp_dir().join(format!(
+        "mygiga_engine_mgpk_roundtrip_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root_tmp);
+    fs::create_dir_all(&root_tmp).unwrap();
+
+    let install_dir = root_tmp.join("installed_bundle");
+    let fake_installer_src = root_tmp.join("MyGiga-Setup.exe");
+    let mut fake_pe = vec![0x90u8; 8192];
+    fake_pe[0] = b'M';
+    fake_pe[1] = b'Z';
+    fs::write(&fake_installer_src, &fake_pe).unwrap();
+
+    let bundle_bytes = pack_entries(&[
+        ("MyGiga.exe", fake_pe.as_slice()),
+        ("flutter_windows.dll", b"MZ_FLUTTER" as &[u8]),
+        ("mygigadesktop.dll", b"MZ_RUST" as &[u8]),
+        ("data/flutter_assets/AssetManifest.json", b"{}" as &[u8]),
+    ])
+    .unwrap();
+    let bundle_path = root_tmp.join("MyGiga_payload.mgpk");
+    fs::write(&bundle_path, &bundle_bytes).unwrap();
+
+    let opts = InstallOptions {
+        install_dir: install_dir.clone(),
+        start_menu_shortcut: false,
+        desktop_shortcut: false,
+        autostart_windows: false,
+        force_igpu: false,
+        register_uninstall: false,
+        unpin_gimate: false,
+        launch_after_install: false,
+        payload_path: Some(bundle_path.clone()),
+    };
+
+    let inst_rep = execute_install_from_path(&opts, &bundle_path, &fake_installer_src, |_, _| {})
+        .expect("Bundle install succeeded");
+
+    assert_eq!(inst_rep.installed_files.len(), 4);
+    assert!(install_dir.join("MyGiga.exe").is_file());
+    assert!(install_dir.join("flutter_windows.dll").is_file());
+    assert!(install_dir.join("mygigadesktop.dll").is_file());
+    assert!(install_dir
+        .join("data/flutter_assets/AssetManifest.json")
+        .is_file());
+    assert!(install_dir.join("Uninstall.exe").is_file());
+
+    // Simulate Uninstall.exe -> MyGiga-Setup.exe -> mygiga_setup_ui.exe deferred self-delete:
+    let deferred_opts = UninstallOptions {
+        install_dir: install_dir.clone(),
+        purge_config: false,
+        no_shortcuts: true,
+        no_autostart: true,
+        no_register: true,
+        custom_config_dir: None,
+        defer_uninstaller_self_delete: true,
+    };
+    let rep_deferred = execute_uninstall_internal(
+        &deferred_opts,
+        &install_dir.join("Uninstall.exe"),
+        false,
+        |_, _| {},
+    )
+    .expect("Deferred uninstall succeeded");
+
+    assert!(!rep_deferred.scheduled_self_delete);
+    assert!(!install_dir.join("MyGiga.exe").exists());
+    assert!(!install_dir.join("flutter_windows.dll").exists());
+    assert!(!install_dir.join("mygigadesktop.dll").exists());
+    assert!(!install_dir.join("data").exists());
+    assert!(
+        install_dir.join("Uninstall.exe").is_file(),
+        "Uninstall.exe must remain intact while deferred"
     );
 
     let _ = fs::remove_dir_all(&root_tmp);

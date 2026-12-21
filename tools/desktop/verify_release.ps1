@@ -3,9 +3,12 @@
 #
 # Verifies:
 #   1. Zero secret key, certificate, or `.pub` files in `dist/`
-#   2. `MyGiga-Setup.exe` embedded payload integrity (`--verify-payload`)
-#   3. `SHA256SUMS` digest matching across staged `dist/` artifacts
-#   4. Detached `.minisig` cryptographic signatures against the built-in trust anchor
+#   2. Required Flutter + Rust runtime companions (`flutter_windows.dll`,
+#      `mygigadesktop.dll`, `data/app.so`) and `MGPKTAIL` overlay on `dist/MyGiga.exe`
+#   3. `MyGiga-Setup.exe` embedded `mgpk_v1` payload integrity (`--verify-payload`)
+#      and parity with `MyGiga_bundle.mgpk` & raw `MyGiga.exe` PE prefix
+#   4. `SHA256SUMS` digest matching across staged `dist/` artifacts
+#   5. Detached `.minisig` cryptographic signatures against the built-in trust anchor
 # ==============================================================================
 param(
     [string]$DistDir = '',
@@ -30,10 +33,41 @@ if ($secretMatches) {
 
 $appExe = Join-Path $resolvedDist 'MyGiga.exe'
 $setupExe = Join-Path $resolvedDist 'MyGiga-Setup.exe'
-foreach ($exe in @($appExe, $setupExe)) {
-    if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or ((Get-Item -LiteralPath $exe).Length -le 0)) {
-        throw "Required release binary missing or empty: $exe"
+$flutterDll = Join-Path $resolvedDist 'flutter_windows.dll'
+$desktopDll = Join-Path $resolvedDist 'mygigadesktop.dll'
+$appSo = Join-Path $resolvedDist 'data\app.so'
+
+foreach ($required in @($appExe, $setupExe, $flutterDll, $desktopDll, $appSo)) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf) -or ((Get-Item -LiteralPath $required).Length -le 0)) {
+        throw "Required release artifact missing or empty: $required"
     }
+}
+
+$exeBytes = [System.IO.File]::ReadAllBytes($appExe)
+if ($exeBytes.Length -lt 24) {
+    throw "dist/MyGiga.exe is unexpectedly small ($($exeBytes.Length) bytes)."
+}
+$tailMagic = [System.Text.Encoding]::ASCII.GetString($exeBytes, $exeBytes.Length - 8, 8)
+if ($tailMagic -ne 'MGPKTAIL') {
+    throw "dist/MyGiga.exe is missing trailing MGPKTAIL companion footer (got '$tailMagic')."
+}
+$lenOffset = $exeBytes.Length - 16
+$companionLen = [System.BitConverter]::ToUInt64($exeBytes, $lenOffset)
+if ($companionLen -eq 0 -or $companionLen -gt [uint64]$lenOffset) {
+    throw "dist/MyGiga.exe has invalid MGPKTAIL companion length: $companionLen"
+}
+$peLen = [int]($lenOffset - [int]$companionLen)
+$companionMagic = [System.Text.Encoding]::ASCII.GetString($exeBytes, $peLen, 8)
+if ($companionMagic -ne "MGPKV1`0`0") {
+    throw 'dist/MyGiga.exe MGPKTAIL companion payload does not begin with MGPKV1 magic.'
+}
+
+$sha256Hasher = [System.Security.Cryptography.SHA256]::Create()
+try {
+    $rawPeHashBytes = $sha256Hasher.ComputeHash($exeBytes, 0, $peLen)
+    $rawPeSha = ([System.BitConverter]::ToString($rawPeHashBytes) -replace '-', '').ToLowerInvariant()
+} finally {
+    $sha256Hasher.Dispose()
 }
 
 $tmpJson = Join-Path ([System.IO.Path]::GetTempPath()) "mygiga_verify_$([guid]::NewGuid().ToString('N')).json"
@@ -46,11 +80,33 @@ try {
     if (-not $report.payload_real) {
         throw 'MyGiga-Setup.exe contains a placeholder payload (payload_real = false).'
     }
-    $appSha = (Get-FileHash -LiteralPath $appExe -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($report.payload_sha256.ToLowerInvariant() -ne $appSha) {
-        throw "Payload SHA-256 mismatch: Setup embeds $($report.payload_sha256), dist/MyGiga.exe is $appSha."
+    if ($report.payload_format -ne 'mgpk_v1') {
+        throw "Unexpected embedded payload_format '$($report.payload_format)' (expected mgpk_v1)."
     }
-    Write-Host "==> Verified embedded payload: $($report.payload_size_bytes) bytes (SHA-256: $appSha)" -ForegroundColor Green
+    if (-not $report.desktop_exe_sha256) {
+        throw 'MyGiga-Setup.exe --verify-payload omitted desktop_exe_sha256.'
+    }
+    if ($report.desktop_exe_sha256.ToLowerInvariant() -ne $rawPeSha) {
+        throw "Embedded desktop_exe_sha256 ($($report.desktop_exe_sha256)) does not match stripped dist/MyGiga.exe PE ($rawPeSha)."
+    }
+
+    $bundleMgpk = Join-Path $repoRoot 'target\release\MyGiga_bundle.mgpk'
+    if (Test-Path -LiteralPath $bundleMgpk -PathType Leaf) {
+        $bundleSha = (Get-FileHash -LiteralPath $bundleMgpk -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($report.payload_sha256.ToLowerInvariant() -ne $bundleSha) {
+            throw "Payload SHA-256 mismatch: Setup embeds $($report.payload_sha256), target/release/MyGiga_bundle.mgpk is $bundleSha."
+        }
+    }
+
+    $rawBuiltExe = Join-Path $repoRoot 'target\release\mygiga_desktop_bundle\MyGiga.exe'
+    if (Test-Path -LiteralPath $rawBuiltExe -PathType Leaf) {
+        $rawBuiltSha = (Get-FileHash -LiteralPath $rawBuiltExe -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($rawBuiltSha -ne $rawPeSha) {
+            throw "Raw MyGiga.exe ($rawBuiltSha) does not match stripped dist/MyGiga.exe PE ($rawPeSha)."
+        }
+    }
+
+    Write-Host "==> Verified MGPKV1 payload ($($report.payload_size_bytes) bytes) & MGPKTAIL overlay (desktop PE SHA-256: $rawPeSha)" -ForegroundColor Green
 } finally {
     if (Test-Path -LiteralPath $tmpJson) {
         Remove-Item -LiteralPath $tmpJson -Force -ErrorAction SilentlyContinue

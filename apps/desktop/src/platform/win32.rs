@@ -1,14 +1,14 @@
 //! Native Win32 integration for `mygigadesktop`: zero-flash parent console attachment, UAC
 //! elevation (`runas`), TLS-only URL opening, single-instance mutex with foreground wake event,
-//! work-area centering, and SMBIOS machine identity probing.
+//! work-area centering, Win32 window messaging, and SMBIOS machine identity probing.
 
 use anyhow::{bail, Result};
-use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HWND, RECT,
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HWND, LPARAM, RECT,
+    WPARAM,
 };
 use windows::Win32::System::Console::{
     AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
@@ -23,23 +23,54 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, SetForegroundWindow, ShowWindow, SystemParametersInfoW, SPI_GETWORKAREA, SW_HIDE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    FindWindowW, PostMessageW, SetForegroundWindow, ShowWindow, SystemParametersInfoW,
+    SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_APP,
 };
 
 pub const WINDOW_TITLE: &str = "MyGiga";
 pub const AUTOSTART_REG_NAME: &str = "MyGiga";
 
+/// Win32 message posted to `FlutterWindow` to wake and show the window (`WM_APP + 101`).
+pub const WM_APP_WAKE_SHOW: u32 = WM_APP + 101;
+/// Win32 message posted to `FlutterWindow` when Quit is selected from the tray (`WM_APP + 102`).
+pub const WM_APP_TRAY_QUIT: u32 = WM_APP + 102;
+/// Win32 message posted to `FlutterWindow` when a tray menu action changes state (`WM_APP + 103`).
+pub const WM_APP_TRAY_ACTION: u32 = WM_APP + 103;
+/// Win32 message posted to `FlutterWindow` when `TrayController` needs main-thread sync (`WM_APP + 104`).
+pub const WM_APP_TRAY_SYNC: u32 = WM_APP + 104;
+
 const SINGLE_INSTANCE_MUTEX: &str = "Local\\MyGiga_SingleInstance_v2";
 const SINGLE_INSTANCE_WAKE_EVENT: &str = "Local\\MyGiga_WakeWindow_v2";
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CenteredWindowRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
 
 pub fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Attache la console du processus parent (PowerShell / CMD) lorsque le binaire
-/// `windows_subsystem = "windows"` est invoqué avec des options CLI (`--self-test`, etc.),
-/// tout en préservant les pipes stdout/stderr existants en cas de redirection ou capture.
+/// Posts a Win32 message to `hwnd` asynchronously if `hwnd` is non-zero.
+pub fn post_window_message(hwnd: isize, msg: u32) {
+    if hwnd != 0 {
+        unsafe {
+            let _ = PostMessageW(
+                HWND(hwnd as *mut core::ffi::c_void),
+                msg,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    }
+}
+
+/// Attaches the parent process console (PowerShell / CMD) when the `windows_subsystem = "windows"`
+/// binary is invoked with CLI options (`--self-test`, etc.) while preserving existing stdout/stderr pipes.
 pub fn attach_parent_console_if_needed() {
     unsafe {
         let stdout_valid = match GetStdHandle(STD_OUTPUT_HANDLE) {
@@ -56,8 +87,8 @@ pub fn attach_parent_console_if_needed() {
     }
 }
 
-/// Relance l'exécutable courant en demandant l'élévation Administrateur (UAC `runas`),
-/// en préservant tous les arguments de ligne de commande transmis.
+/// Relaunches the current executable requesting Administrator elevation (UAC `runas`),
+/// preserving all command-line arguments.
 pub fn relaunch_as_admin(args: &[String]) -> Result<bool> {
     let exe = std::env::current_exe()?;
     let exe_str = exe.to_string_lossy();
@@ -98,14 +129,14 @@ pub fn relaunch_as_admin(args: &[String]) -> Result<bool> {
     } else if code == 5 || code == 1223 {
         Ok(false)
     } else {
-        bail!("Échec ShellExecuteW(runas), code Win32={code}");
+        bail!("ShellExecuteW(runas) failed, Win32 code={code}");
     }
 }
 
-/// Ouvre une URL officielle HTTPS dans le navigateur par défaut via `ShellExecuteW` (zéro console).
+/// Opens an official HTTPS URL in the default browser via `ShellExecuteW` (zero console popup).
 pub fn open_official_https_url(url: &str) -> Result<()> {
     if !url.starts_with("https://") {
-        bail!("Seules les URL HTTPS officielles sont autorisées.");
+        bail!("Only official HTTPS URLs are permitted.");
     }
     let verb = to_wide_null("open");
     let target = to_wide_null(url);
@@ -122,14 +153,11 @@ pub fn open_official_https_url(url: &str) -> Result<()> {
     if (hinst.0 as isize) > 32 {
         Ok(())
     } else {
-        bail!(
-            "Impossible d'ouvrir le navigateur (code {}).",
-            hinst.0 as isize
-        );
+        bail!("Failed to open browser (code {}).", hinst.0 as isize);
     }
 }
 
-/// Ramène la fenêtre principale MyGiga au premier plan via Win32 `HWND`.
+/// Brings the main MyGiga window to the foreground via Win32 `HWND`.
 pub fn show_and_focus_main_window() {
     unsafe {
         let title = to_wide_null(WINDOW_TITLE);
@@ -143,7 +171,7 @@ pub fn show_and_focus_main_window() {
     }
 }
 
-/// Masque complètement la fenêtre principale dans la zone de notification (System Tray).
+/// Hides the main window completely into the Windows Notification Area (System Tray).
 pub fn hide_main_window_to_tray() {
     unsafe {
         let title = to_wide_null(WINDOW_TITLE);
@@ -155,9 +183,9 @@ pub fn hide_main_window_to_tray() {
     }
 }
 
-/// Calcule la position centrée et les dimensions de la fenêtre Material Design 3 (`800 × 580`)
-/// dans la zone de travail Windows (au-dessus de la barre des tâches, compatible HiDPI).
-pub fn compute_centered_m3_window(desired_w: f32, desired_h: f32) -> (egui::Pos2, egui::Vec2) {
+/// Computes the centered Material Design 3 window bounds inside the Windows work area
+/// (above the taskbar, HiDPI-aware).
+pub fn compute_centered_m3_window(desired_w: f32, desired_h: f32) -> CenteredWindowRect {
     const TITLEBAR_PT: f32 = 38.0;
     const FRAME_W_PT: f32 = 16.0;
 
@@ -191,9 +219,19 @@ pub fn compute_centered_m3_window(desired_w: f32, desired_h: f32) -> (egui::Pos2
             let y =
                 (top_pt + ((bottom_pt - top_pt) - (final_h + TITLEBAR_PT)) * 0.5).max(top_pt + 8.0);
 
-            (egui::pos2(x, y), egui::vec2(final_w, final_h))
+            CenteredWindowRect {
+                x,
+                y,
+                width: final_w,
+                height: final_h,
+            }
         } else {
-            (egui::pos2(280.0, 160.0), egui::vec2(desired_w, desired_h))
+            CenteredWindowRect {
+                x: 280.0,
+                y: 160.0,
+                width: desired_w,
+                height: desired_h,
+            }
         }
     }
 }
@@ -440,9 +478,9 @@ mod tests {
 
     #[test]
     fn centered_m3_window_dimensions_are_sane() {
-        let (pos, size) = compute_centered_m3_window(920.0, 650.0);
-        assert!(size.x >= 680.0 && size.x <= 920.0);
-        assert!(size.y >= 500.0 && size.y <= 650.0);
-        assert!(pos.x >= 0.0 && pos.y >= 0.0);
+        let rect = compute_centered_m3_window(920.0, 650.0);
+        assert!(rect.width >= 680.0 && rect.width <= 920.0);
+        assert!(rect.height >= 500.0 && rect.height <= 650.0);
+        assert!(rect.x >= 0.0 && rect.y >= 0.0);
     }
 }

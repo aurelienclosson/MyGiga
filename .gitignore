@@ -24,3 +24,11 @@ dist/
 .gemini/
 .agents/*
 !.agents/environment.json
+
+# Flutter Desktop generated artifacts & ephemeral Windows SDK files
+.dart_tool/
+apps/desktop/build/
+apps/installer/build/
+apps/desktop/windows/flutter/ephemeral/
+apps/installer/windows/flutter/ephemeral/
+

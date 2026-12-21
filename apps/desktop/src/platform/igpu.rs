@@ -1,18 +1,17 @@
 //! Strict integrated-GPU (`Intel(R) UHD Graphics`) rendering affinity and built-in Minisign
-//! Ed25519 trust anchor verification (`MYGIGA_MINISIGN_PUBKEY_B64`).
+//! Ed25519 trust anchor verification (`MYGIGA_UPDATER_PUBKEY_B64`).
 //!
 //! Guarantees that **MyGiga**'s Material Design 3 UI binds exclusively to the low-power integrated
-//! GPU via DirectX 12 `wgpu` (`PowerPreference::LowPower`), `IDXGIFactory6` `MINIMUM_POWER`, and
+//! GPU via PE driver exports (`NvOptimusEnablement = 0`, `AmdPowerXpressRequestHighPerformance = 0`),
+//! `SHIM_MCCOMPAT`, `IDXGIFactory6` `MINIMUM_POWER`, and
 //! `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` (`GpuPreference=1;`), keeping the discrete
 //! NVIDIA GeForce RTX 5060 in `D3cold` sleep outside of games.
 
 use crate::platform::win32::to_wide_null;
-use eframe::{egui_wgpu, wgpu};
 use minisign_verify::Signature;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Graphics::Dxgi::{
@@ -60,10 +59,16 @@ fn clean_exe_path_string() -> Option<String> {
     Some(raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string())
 }
 
+/// Sets the in-process `SHIM_MCCOMPAT=0x800000000` environment variable without mutating
+/// `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` (safe for read-only `--self-test`).
+pub fn set_process_igpu_env_only() {
+    std::env::set_var("SHIM_MCCOMPAT", "0x800000000");
+}
+
 /// Registers `GpuPreference=1;` (Power-Saving integrated GPU) in
 /// `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` before any graphics initialization.
 pub fn enforce_igpu_rendering_preference() -> bool {
-    std::env::set_var("SHIM_MCCOMPAT", "0x800000000");
+    set_process_igpu_env_only();
     let Some(exe_str) = clean_exe_path_string() else {
         return false;
     };
@@ -140,40 +145,6 @@ pub fn is_directx_igpu_preference_registered() -> bool {
         let u16s = std::slice::from_raw_parts(buf.as_ptr().cast::<u16>(), (len as usize) / 2);
         let end = u16s.iter().position(|&c| c == 0).unwrap_or(u16s.len());
         String::from_utf16_lossy(&u16s[..end]).contains("GpuPreference=1")
-    }
-}
-
-/// Builds a DirectX 12 `egui_wgpu::WgpuConfiguration` pinned to `PowerPreference::LowPower`
-/// and explicitly selecting `IntegratedGpu` (`VID 0x8086`) over any discrete NVIDIA adapter.
-pub fn build_igpu_wgpu_configuration() -> egui_wgpu::WgpuConfiguration {
-    let setup = egui_wgpu::WgpuSetupCreateNew {
-        instance_descriptor: wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::DX12,
-            ..Default::default()
-        },
-        power_preference: wgpu::PowerPreference::LowPower,
-        native_adapter_selector: Some(Arc::new(|adapters, _surface| {
-            adapters
-                .iter()
-                .find(|a| {
-                    let info = a.get_info();
-                    info.device_type == wgpu::DeviceType::IntegratedGpu || info.vendor == 0x8086
-                })
-                .or_else(|| {
-                    adapters
-                        .iter()
-                        .find(|a| a.get_info().device_type != wgpu::DeviceType::DiscreteGpu)
-                })
-                .or_else(|| adapters.first())
-                .cloned()
-                .ok_or_else(|| "No DirectX 12 graphics adapter available".to_string())
-        })),
-        ..Default::default()
-    };
-
-    egui_wgpu::WgpuConfiguration {
-        wgpu_setup: egui_wgpu::WgpuSetup::CreateNew(setup),
-        ..Default::default()
     }
 }
 

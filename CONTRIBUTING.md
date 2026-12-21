@@ -1,6 +1,6 @@
 # Contributing to MyGiga (Humans & LLMs)
 
-Welcome to **MyGiga** (`https://github.com/aurelienclosson/MyGiga`), an independent, pure-Rust Material Design 3 hardware control, manual fan curve, overclocking, driver management, and standalone installer suite for the **Gigabyte Gaming A16** laptop on Windows 11, created and maintained by **Aurélien Closson**.
+Welcome to **MyGiga** (`https://github.com/aurelienclosson/MyGiga`), an independent Material Design 3 hardware control, manual fan curve, overclocking, driver management, and standalone installer suite powered by a **Rust** domain core (`mygigacore`) and **Flutter Desktop** UI for the **Gigabyte Gaming A16** laptop on Windows 11, created and maintained by **Aurélien Closson**.
 
 This document is the **single calibration reference** for both **human contributors** and **LLM / AI coding agents**. Every contribution—whether written by a person or assisted by an AI model—must follow these architecture, naming, design, hardware-safety, security, and licensing rules without exception.
 
@@ -20,10 +20,10 @@ This document is the **single calibration reference** for both **human contribut
 ## 2. Repository Architecture & Naming Convention
 
 ### Strict Naming Rules
-- **No hyphens (`-`) and no spaces (` `)** in directory names, Cargo crate names, module names, asset filenames, and code/doc/tool filenames (framework-mandated files such as `Cargo.toml` and `Cargo.lock` are the only exceptions).
+- **No hyphens (`-`) and no spaces (` `)** in directory names, Cargo crate names, Dart package names (`mygiga_desktop`, `mygiga_installer`), Dart source/test filenames, Rust module names, asset filenames, and doc/tool filenames (framework-mandated files such as `Cargo.toml`, `Cargo.lock`, `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`, `CMakeLists.txt`, `Runner.rc` and final Windows deliverable names `MyGiga.exe` / `MyGiga-Setup.exe` are the only exceptions).
 - Prefer short, single-word, lowercase folder names reflecting clear ownership (`core`, `apps`, `desktop`, `installer`, `tools`, `docs`).
 - Ecosystem casing must stay uniform across the entire repository:
-  - **Rust (`core/`, `apps/desktop/`, `apps/installer/`), assets (`assets/`), tooling (`tools/`), and docs (`docs/`)**: `snake_case` (e.g., `fan_canvas.rs`, `roboto_regular.ttf`, `build_windows.ps1`, `hardware.md`).
+  - **Rust (`core/`, `apps/desktop/src/`, `apps/installer/src/`), Dart (`apps/desktop/lib/`, `apps/installer/lib/`), assets (`assets/`), tooling (`tools/`), and docs (`docs/`)**: `snake_case` (e.g., `fan_curve_canvas.dart`, `roboto_regular.ttf`, `build_windows.ps1`, `hardware.md`).
 
 ### Target Repository Structure
 
@@ -38,22 +38,22 @@ MyGiga/
 │   └── Cargo.toml
 │
 ├── apps/
-│   ├── desktop/                       # Single-process Material 3 iGPU desktop app (`mygigadesktop` -> `MyGiga.exe`)
+│   ├── desktop/                       # Flutter Desktop M3 app + `mygigadesktop.dll` (`MyGiga.exe`)
 │   │   ├── assets/                    # `logo.ico`, `logo.png`, `fonts/` (`snake_case` TTFs + `OFL.txt`)
-│   │   ├── src/
-│   │   │   ├── platform/              # DirectX 12 iGPU affinity, Minisign verification, tray, Win32 mutex/UAC
-│   │   │   ├── theme/                 # Material 3 Espresso Light/Dark tokens & Design Kit controls
-│   │   │   ├── ui/                    # Navigation Rail shell, 2D fan curve canvas, 5 views & updater modals
-│   │   │   └── updater/               # Zero-Trust Minisign updater, Case-B ACL hardening & shadow lifecycle
+│   │   ├── lib/                       # Dart M3 Espresso theme, `DesktopBackend` FFI/fake bridge, 5 views & modals
+│   │   ├── test/                      # Deterministic Flutter widget & layout overflow tests
+│   │   ├── windows/                   # Win32 runner (`NvOptimusEnablement = 0`, `mygiga_bridge`, `mygiga/window`)
+│   │   ├── src/                       # Rust `cdylib`/`rlib` (`ffi.rs`, `cli.rs`, `platform/`, `updater/`)
+│   │   ├── pubspec.yaml
 │   │   └── Cargo.toml
 │   │
-│   └── installer/                     # Isolated `[workspace]` Setup & Minisign CLI (`mygigainstaller` -> `MyGiga-Setup.exe`)
-│       ├── assets/                    # `logo.ico`, `logo.png`, `logo_48.rgba`, `logo_64.rgba`, `fonts/`
-│       ├── src/
-│       │   ├── engine/                # Transactional install/uninstall engine & isolated temp-dir unit tests
-│       │   ├── platform/              # Win32 COM `IShellLinkW`, `Uninstall` registry, `\MyGiga` task, elevation
-│       │   ├── theme/                 # Material 3 Espresso tokens & widgets
-│       │   └── ui/                    # Graphical Setup & Uninstaller panes
+│   └── installer/                     # Isolated `[workspace]` Setup, Flutter UI & Minisign CLI (`MyGiga-Setup.exe`)
+│       ├── assets/                    # `logo.ico`, `logo.png`, `fonts/`
+│       ├── lib/                       # Dart M3 Setup/Uninstaller wizard, `InstallerBackend` FFI/fake bridge
+│       ├── test/                      # Deterministic Flutter installer widget tests
+│       ├── windows/                   # Win32 runner (`mygiga_setup_ui.exe`, iGPU exports, `SHIM_MCCOMPAT`)
+│       ├── src/                       # `bundle.rs` (`MGPKV1`/`MGPKTAIL`), `embedded_assets.rs` (bin-only), `engine/`, `ffi.rs`, `platform/`, `signing/`
+│       ├── pubspec.yaml
 │       └── Cargo.toml
 │
 ├── tools/
@@ -64,10 +64,10 @@ MyGiga/
 
 ### Code Craft & Modularity Standards
 - **File size budget**: Keep every production source file **≤ 700 lines** (hard ceiling **800 lines**). If a feature pushes a file past 700 lines, refactor it into cohesive domain submodules **before** merging.
-- **Cohesive modularization, never arbitrary slicing**: Split modules by real domain responsibility behind a thin facade (`mod.rs`) preserving clean public APIs.
+- **Cohesive modularization, never arbitrary slicing**: Split modules by real domain responsibility behind a thin facade (`mod.rs` / barrel export) preserving clean public APIs.
 - **Module doc headers**: Every Rust source file must start with a concise English `//!` header stating what it owns and which hardware/security invariants it enforces.
 - **English-first surface & bilingual UI**: All code identifiers, comments, module headers, docs (`README.md`, `docs/`), scripts (`tools/`), and commit messages must be written in 100% clear English; user-facing UI inside `MyGiga.exe` and `MyGiga-Setup.exe` defaults to **English** with an in-app toggle for **French** (`EN` / `FR`).
-- **Zero dead code & zero warnings**: Every workspace must compile with `0` errors and `0` warnings under `cargo clippy --all-targets -- -D warnings`. Delete obsolete helpers immediately rather than commenting them out.
+- **Zero dead code & zero warnings**: Every workspace must compile with `0` errors and `0` warnings under `cargo clippy --all-targets -- -D warnings` and `flutter analyze`. Delete obsolete helpers immediately rather than commenting them out.
 - **Zero test weakening**: Never delete, skip, or dilute an assertion to make a test pass, and **never mutate real host hardware, registry keys, shortcuts, or services during automated unit tests**.
 
 ---
@@ -76,17 +76,17 @@ MyGiga/
 
 If you are an AI agent (or a human prompting an AI agent) working in this repository, **follow these rules strictly**:
 
-1. **Read before editing**: Always inspect [docs/architecture.md](./docs/architecture.md), [docs/hardware.md](./docs/hardware.md), [docs/desktop.md](./docs/desktop.md), and existing crate APIs before modifying code. Never guess WMI method IDs, EC register scales, or NVML signatures.
+1. **Read before editing**: Always inspect [docs/architecture.md](./docs/architecture.md), [docs/hardware.md](./docs/hardware.md), [docs/desktop.md](./docs/desktop.md), and existing crate/Dart APIs before modifying code. Never guess WMI method IDs, EC register scales, or NVML signatures.
 2. **Design & Rendering Invariants (Non-Negotiable)**:
-   - **Official Material Design 3 Design Kit (Espresso Light & Dark)**: Maintain strict parity between **Light**, **Dark**, and **System** Espresso `md.sys.color.*` tokens and embedded `Roboto` + `Material Symbols Rounded` typography (zero emojis, zero `□` missing-glyph boxes, zero ad-hoc hardcoded colors).
-   - **Strict Intel UHD iGPU Pinning**: Both `MyGiga.exe` and `MyGiga-Setup.exe` export `NvOptimusEnablement = 0` and `AmdPowerXpressRequestHighPerformance = 0` and register `GpuPreference=1;` so UI rendering never wakes the `RTX 5060` dGPU from `D3cold` sleep.
-   - **Zero Console Flashes**: Both GUI binaries compile with `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`, and every unavoidable child OS command enforces `.creation_flags(0x08000000)` (`CREATE_NO_WINDOW`).
+   - **Authentic Material Design 3 (Espresso Light & Dark)**: Maintain strict parity between **Light**, **Dark**, and **System** Espresso `ColorScheme` tokens (`useMaterial3: true`) and embedded `Roboto` + `Material Symbols Rounded` typography (zero emojis, zero `□` missing-glyph boxes, zero ad-hoc hardcoded colors).
+   - **Strict Intel UHD iGPU Pinning**: Both `MyGiga.exe` and `MyGiga-Setup.exe` (and `mygiga_setup_ui.exe`) export `NvOptimusEnablement = 0` and `AmdPowerXpressRequestHighPerformance = 0`; GUI `MyGiga.exe` and `MyGiga-Setup.exe` register `GpuPreference=1;` (headless CLI and `--screenshot-mode` rely strictly on PE exports and `SHIM_MCCOMPAT=0x800000000` without mutating `HKCU`) so UI rendering never wakes the `RTX 5060` dGPU from `D3cold` sleep.
+   - **Zero Console Flashes**: Both GUI binaries compile with `WIN32` / `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`, and every unavoidable child OS command enforces `.creation_flags(0x08000000)` (`CREATE_NO_WINDOW`).
 3. **Hardware & OS Safety Invariants (Non-Negotiable)**:
-   - **Thermal Fan Curve Failsafe**: Manual fan curves (`0..=229` EC duty scale) must enforce `>= 85 °C -> >= 80%` duty and `>= 90 °C -> 100%` (`229` raw EC), and deterministically restore automatic hardware EC fan control on stop, `Drop`, and `atexit`.
+   - **Thermal Fan Curve Failsafe**: Manual fan curves (`0..=229` EC duty scale) must enforce `>= 85 °C -> >= 80%` duty and `>= 90 °C -> 100%` (`229` raw EC), and deterministically restore automatic hardware EC fan control on stop, `Drop`, `mygiga_desktop_shutdown()`, and `atexit`.
    - **Crash-Safe Overclocking**: GPU Core (`-200..=+250 MHz`) and VRAM (`-500..=+1000 MHz`) clock offsets default to `0 MHz` stock, never auto-apply on boot unless opted-in, and disarm auto-apply via `oc_guard.lock` after any unclean shutdown.
    - **Kernel WMI & `.bak` Protection**: Anti-GiMATE actions must preserve `.bak` backups before editing `LayoutModification.xml` and must **never** disable kernel ACPI/WMI drivers (`WmiAcpi`, `acpimof.dll`).
 4. **Minimal, Honest Verification**:
-   - Run `cargo fmt --check`, `cargo clippy` (`-D warnings`), and `cargo test` across both the main workspace and `apps/installer` before declaring work done. Never execute host-installing actions on a development machine.
+   - Run `cargo fmt --check`, `cargo clippy` (`-D warnings`), `cargo test` across both Rust workspaces, and `flutter analyze` + `flutter test` across `apps/desktop` and `apps/installer` before declaring work done. Never execute host-installing actions on a development machine.
 
 ---
 
@@ -114,6 +114,9 @@ If you are an AI agent (or a human prompting an AI agent) working in this reposi
    cargo test --workspace
    cargo clippy --manifest-path apps/installer/Cargo.toml --target-dir target/installer_build --all-targets -- -D warnings
    cargo test --manifest-path apps/installer/Cargo.toml --target-dir target/installer_build
+   Push-Location apps/desktop; flutter analyze; flutter test; Pop-Location
+   Push-Location apps/installer; flutter analyze; flutter test; Pop-Location
+   node --test tools/tests/updater_deploy_test.mjs
    ```
 
 ---

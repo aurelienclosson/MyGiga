@@ -8,8 +8,8 @@
 use crate::config::{NavTab, ThemePreference};
 use crate::i18n::Language;
 use crate::platform::igpu::{
-    check_self_minisign, enforce_igpu_rendering_preference, probe_dxgi_low_power_adapter,
-    MinisignVerificationInfo, UiRendererReport,
+    check_self_minisign, is_directx_igpu_preference_registered, probe_dxgi_low_power_adapter,
+    set_process_igpu_env_only, MinisignVerificationInfo, UiRendererReport,
 };
 use crate::platform::win32::{
     attach_parent_console_if_needed, read_machine_identity, MachineIdentity,
@@ -202,7 +202,7 @@ pub fn run_headless_cli(mode: &CliMode, igpu_pref_ok: bool) -> Result<()> {
     match mode {
         CliMode::Help => {
             let help = "\
-MyGiga v2.0.0 — Native Material Design 3 Hardware Control Suite on iGPU (Gigabyte Gaming A16)
+MyGiga v2.1.0 — Native Material Design 3 Hardware Control Suite on iGPU (Gigabyte Gaming A16)
 
 USAGE:
   MyGiga.exe [OPTIONS]
@@ -221,10 +221,11 @@ OPTIONS:
             emit_output(help, None)?;
         }
         CliMode::Version => {
-            emit_output("MyGiga 2.0.0", None)?;
+            emit_output("MyGiga 2.1.0", None)?;
         }
         CliMode::SelfTest { out_path } => {
-            let pref_ok = igpu_pref_ok || enforce_igpu_rendering_preference();
+            set_process_igpu_env_only();
+            let pref_ok = igpu_pref_ok || is_directx_igpu_preference_registered();
             let ui_renderer = probe_dxgi_low_power_adapter(pref_ok);
             let minisign = check_self_minisign();
             let machine = read_machine_identity();
@@ -268,7 +269,7 @@ OPTIONS:
                 || perf.overclock.capabilities.gpu_mem_offset_supported;
 
             let summary = SelfTestSummaryFr {
-                application: "MyGiga v2.0.0".to_string(),
+                application: "MyGiga v2.1.0".to_string(),
                 mode_admin: caps.is_admin,
                 ui_on_igpu: ui_renderer.ui_on_igpu,
                 ui_renderer_name: ui_renderer.ui_renderer_name.clone(),

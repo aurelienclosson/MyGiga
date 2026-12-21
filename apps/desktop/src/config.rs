@@ -357,6 +357,15 @@ pub struct SavedOverclock {
     pub cpu_max_freq_mhz: u32,
 }
 
+/// Active fan curve target edited in the Cooling view (`Fan 1 (CPU)` or `Fan 2 (GPU)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditingFanTarget {
+    #[default]
+    CpuFan1,
+    GpuFan2,
+}
+
 /// Configuration persistante stockée dans `%APPDATA%\MyGiga\config.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

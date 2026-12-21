@@ -1,0 +1,51 @@
+// Microsoft Visual C++ generated resource script.
+//
+#pragma code_page(65001)
+#include "resource.h"
+
+#define APSTUDIO_READONLY_SYMBOLS
+#include "winres.h"
+#undef APSTUDIO_READONLY_SYMBOLS
+
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDI_APP_ICON            ICON                    "../../assets/logo.ico"
+
+#define MYGIGA_VERSION_NUMBER 2,1,0,0
+#define MYGIGA_VERSION_STRING "2.1.0.0"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION MYGIGA_VERSION_NUMBER
+ PRODUCTVERSION MYGIGA_VERSION_NUMBER
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS__WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904e4"
+        BEGIN
+            VALUE "CompanyName", "Aur\xE9lien Closson" "\0"
+            VALUE "FileDescription", "MyGiga \x2014 Native Hardware, Fan Curve & Overclocking Studio" "\0"
+            VALUE "FileVersion", MYGIGA_VERSION_STRING "\0"
+            VALUE "InternalName", "MyGiga" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Aur\xE9lien Closson" "\0"
+            VALUE "OriginalFilename", "MyGiga.exe" "\0"
+            VALUE "ProductName", "MyGiga" "\0"
+            VALUE "ProductVersion", MYGIGA_VERSION_STRING "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END
+
+#endif

@@ -1,15 +1,40 @@
-//! Windows Notification Area (`tray-icon`) controller with dynamic Material Design 3 profile
+//! Windows Notification Area (`tray-icon`) controller with official Espresso **"G"**
 //! badge icon and bilingual (`EN` / `FR`) quick-switch context menu.
+//!
+//! `TrayController` is `!Send + !Sync` and binds to the Win32 main UI/message-pump thread.
+//! Always construct and access it strictly inside a main-thread `thread_local!`.
 
 use crate::config::PerfMode;
 use crate::i18n::{tr, Language};
-use crate::platform::win32::show_and_focus_main_window;
-use crate::theme::generate_badge_icon_rgba;
+use crate::platform::win32::{
+    post_window_message, show_and_focus_main_window, WM_APP_TRAY_ACTION, WM_APP_TRAY_QUIT,
+    WM_APP_WAKE_SHOW,
+};
 use anyhow::{Context, Result};
-use eframe::egui;
 use std::sync::mpsc::{self, Receiver, Sender};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+/// Embedded official de-speckled 512×512 RGBA Espresso **"G"** application logo (`assets/logo.png`).
+pub const OFFICIAL_LOGO_PNG: &[u8] = include_bytes!("../../assets/logo.png");
+
+/// Decodes the embedded official Espresso **"G"** logo resized to `side × side` RGBA pixels.
+pub fn official_logo_rgba(side: u32) -> (Vec<u8>, u32, u32) {
+    let decoded = image::load_from_memory_with_format(OFFICIAL_LOGO_PNG, image::ImageFormat::Png)
+        .expect("Embedded assets/logo.png must be a valid RGBA PNG")
+        .to_rgba8();
+    let resized = if decoded.dimensions() == (side, side) {
+        decoded
+    } else {
+        image::imageops::resize(&decoded, side, side, image::imageops::FilterType::Lanczos3)
+    };
+    (resized.into_raw(), side, side)
+}
+
+/// Returns the 32×32 RGBA official Espresso **"G"** icon for the Windows System Tray.
+pub fn generate_badge_icon_rgba(_mode: PerfMode) -> (Vec<u8>, u32, u32) {
+    official_logo_rgba(32)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
@@ -117,11 +142,12 @@ fn build_tray_menu(lang: Language, max_hz_label: u32) -> Result<Menu> {
 }
 
 impl TrayController {
+    /// Initializes the Windows system tray icon on the calling Win32 message-pump thread.
     pub fn new(
         initial_mode: PerfMode,
         max_hz_label: u32,
         lang: Language,
-        egui_ctx: egui::Context,
+        hwnd: isize,
     ) -> Result<(Self, Receiver<TrayAction>, Sender<TrayAction>)> {
         let (tx, rx) = mpsc::channel::<TrayAction>();
 
@@ -138,7 +164,6 @@ impl TrayController {
             .context("Win32 TrayIcon creation failed")?;
 
         let tx_click = tx.clone();
-        let ctx_click = egui_ctx.clone();
         TrayIconEvent::set_event_handler(Some(move |event| match event {
             TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -151,42 +176,45 @@ impl TrayController {
             } => {
                 show_and_focus_main_window();
                 let _ = tx_click.send(TrayAction::ShowWindow);
-                ctx_click.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                ctx_click.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                ctx_click.send_viewport_cmd(egui::ViewportCommand::Focus);
-                ctx_click.request_repaint();
+                post_window_message(hwnd, WM_APP_WAKE_SHOW);
             }
             _ => {}
         }));
 
         let tx_menu = tx.clone();
-        let ctx_menu = egui_ctx;
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-            let action = match event.id.0.as_str() {
+            let (action, wm_msg) = match event.id.0.as_str() {
                 ID_OPEN => {
                     show_and_focus_main_window();
-                    ctx_menu.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx_menu.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                    ctx_menu.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    Some(TrayAction::ShowWindow)
+                    (Some(TrayAction::ShowWindow), Some(WM_APP_WAKE_SHOW))
                 }
-                ID_SILENT => Some(TrayAction::SetMode(PerfMode::Silent)),
-                ID_BALANCED => Some(TrayAction::SetMode(PerfMode::Balanced)),
-                ID_PERF => Some(TrayAction::SetMode(PerfMode::Performance)),
-                ID_TURBO => Some(TrayAction::SetMode(PerfMode::TurboMax)),
-                ID_HZ_60 => Some(TrayAction::SetRefresh60Hz),
-                ID_HZ_MAX => Some(TrayAction::SetRefreshMaxHz),
-                ID_QUIT => {
-                    show_and_focus_main_window();
-                    ctx_menu.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    Some(TrayAction::Quit)
-                }
-                _ => None,
+                ID_SILENT => (
+                    Some(TrayAction::SetMode(PerfMode::Silent)),
+                    Some(WM_APP_TRAY_ACTION),
+                ),
+                ID_BALANCED => (
+                    Some(TrayAction::SetMode(PerfMode::Balanced)),
+                    Some(WM_APP_TRAY_ACTION),
+                ),
+                ID_PERF => (
+                    Some(TrayAction::SetMode(PerfMode::Performance)),
+                    Some(WM_APP_TRAY_ACTION),
+                ),
+                ID_TURBO => (
+                    Some(TrayAction::SetMode(PerfMode::TurboMax)),
+                    Some(WM_APP_TRAY_ACTION),
+                ),
+                ID_HZ_60 => (Some(TrayAction::SetRefresh60Hz), Some(WM_APP_TRAY_ACTION)),
+                ID_HZ_MAX => (Some(TrayAction::SetRefreshMaxHz), Some(WM_APP_TRAY_ACTION)),
+                ID_QUIT => (Some(TrayAction::Quit), Some(WM_APP_TRAY_QUIT)),
+                _ => (None, None),
             };
 
             if let Some(act) = action {
                 let _ = tx_menu.send(act);
-                ctx_menu.request_repaint();
+            }
+            if let Some(msg) = wm_msg {
+                post_window_message(hwnd, msg);
             }
         }));
 
@@ -224,5 +252,63 @@ impl TrayController {
             _ => format!("MyGiga — {}", mode.label(lang)),
         };
         let _ = self.tray_icon.set_tooltip(Some(&tip));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    #[test]
+    fn official_logo_png_and_tray_icons_are_clean_and_speckle_free() {
+        let (win_rgba, ww, wh) = official_logo_rgba(64);
+        assert_eq!((ww, wh), (64, 64));
+        assert_eq!(win_rgba.len(), 64 * 64 * 4);
+        assert_eq!(win_rgba[3], 0, "top-left corner must be transparent");
+
+        for mode in PerfMode::ALL {
+            let (rgba, w, h) = generate_badge_icon_rgba(mode);
+            assert_eq!((w, h), (32, 32));
+            assert_eq!(rgba.len(), 32 * 32 * 4);
+            assert_eq!(rgba[3], 0);
+        }
+
+        // Verify 512x512 embedded logo.png has strictly 1 connected non-zero-alpha component (zero speckles)
+        let (full, fw, fh) = official_logo_rgba(512);
+        assert_eq!((fw, fh), (512, 512));
+        let total = (fw * fh) as usize;
+        let mut visited = vec![false; total];
+        let mut components = 0usize;
+        let mut q = VecDeque::new();
+        for y in 0..fh {
+            for x in 0..fw {
+                let idx = (y * fw + x) as usize;
+                if full[idx * 4 + 3] > 0 && !visited[idx] {
+                    components += 1;
+                    visited[idx] = true;
+                    q.push_back((x, y));
+                    while let Some((cx, cy)) = q.pop_front() {
+                        let x0 = cx.saturating_sub(1);
+                        let x1 = (cx + 1).min(fw - 1);
+                        let y0 = cy.saturating_sub(1);
+                        let y1 = (cy + 1).min(fh - 1);
+                        for ny in y0..=y1 {
+                            for nx in x0..=x1 {
+                                let nidx = (ny * fw + nx) as usize;
+                                if !visited[nidx] && full[nidx * 4 + 3] > 0 {
+                                    visited[nidx] = true;
+                                    q.push_back((nx, ny));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            components, 1,
+            "Official logo.png must contain strictly 1 connected foreground component (0 stray speckles)"
+        );
     }
 }

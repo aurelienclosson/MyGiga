@@ -1,26 +1,30 @@
 //! Transactional installation and uninstallation engine for **MyGiga**.
 //!
-//! Owns `MyGiga.exe` + `Uninstall.exe` extraction, Windows 11 `Uninstall\MyGiga` registry metadata
-//! formatting, and manifest-scoped surgical uninstallation guaranteeing zero host mutation in isolated tests.
+//! Owns `MGPKV1` bundle / `MyGiga.exe` + `Uninstall.exe` extraction, Windows 11 `Uninstall\MyGiga`
+//! registry metadata formatting, manifest-scoped surgical uninstallation (`installed_files`), and
+//! deferred `Uninstall.exe` self-deletion when orchestrated by the out-of-process Flutter UI.
 
 #[cfg(test)]
 mod tests;
+mod uninstall;
 
+pub use uninstall::execute_uninstall;
+#[cfg(test)]
+use uninstall::execute_uninstall_internal;
+
+use crate::bundle::{is_mgpk_v1, pack_directory, unpack_mgpk_to_dir};
 use crate::payload::{
-    is_payload_real, validate_production_payload, APP_NAME, APP_PUBLISHER, APP_VERSION,
-    EMBEDDED_PAYLOAD,
+    validate_production_payload, APP_NAME, APP_PUBLISHER, APP_VERSION, PLACEHOLDER_MARKER,
 };
 use crate::platform::{
     cleanup_legacy_gigahelper_autostart, create_shortcut_lnk, detect_registered_install_location,
     hidden_command, is_elevated_admin, known_folder_desktop, known_folder_start_menu_programs,
-    normalize_path_for_compare, normalize_win32_path_string, read_shortcut_target,
-    register_autostart, register_igpu_preference, remove_uninstall_registry_entry_matching,
-    schedule_self_delete_on_exit, stop_running_exe_at_path, stop_running_instances_by_names,
-    unregister_autostart, unregister_igpu_preference, write_uninstall_registry_entry,
-    UninstallRegistryMetadata,
+    normalize_path_for_compare, normalize_win32_path_string, register_autostart,
+    register_igpu_preference, stop_running_exe_at_path, stop_running_instances_by_names,
+    write_uninstall_registry_entry, UninstallRegistryMetadata,
 };
 use crate::sha256::sha256_hex;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,6 +43,8 @@ pub struct InstallOptions {
     pub register_uninstall: bool,
     pub unpin_gimate: bool,
     pub launch_after_install: bool,
+    #[serde(default)]
+    pub payload_path: Option<PathBuf>,
 }
 
 impl InstallOptions {
@@ -52,7 +58,29 @@ impl InstallOptions {
             register_uninstall: true,
             unpin_gimate: false,
             launch_after_install: true,
+            payload_path: None,
         }
+    }
+}
+
+/// Builds `InstallOptions` for the minimalist 3-toggle GUI wizard while keeping no-UAC Windows
+/// autostart (`\MyGiga` Scheduled Task) and Intel UHD iGPU rendering affinity enabled by default.
+pub fn build_gui_install_options(
+    install_dir: PathBuf,
+    start_menu_shortcut: bool,
+    desktop_shortcut: bool,
+    launch_after_install: bool,
+) -> InstallOptions {
+    InstallOptions {
+        install_dir,
+        start_menu_shortcut,
+        desktop_shortcut,
+        autostart_windows: true,
+        force_igpu: true,
+        register_uninstall: true,
+        unpin_gimate: false,
+        launch_after_install,
+        payload_path: None,
     }
 }
 
@@ -62,6 +90,8 @@ pub struct InstallManifest {
     pub version: String,
     pub install_dir: String,
     pub payload_sha256: String,
+    #[serde(default)]
+    pub installed_files: Vec<String>,
     pub created_start_menu_shortcut: Option<String>,
     pub created_desktop_shortcut: Option<String>,
     pub registered_autostart: bool,
@@ -81,6 +111,7 @@ pub struct InstallReport {
     pub uninstaller_exe: String,
     pub payload_size_bytes: usize,
     pub payload_sha256: String,
+    pub installed_files: Vec<String>,
     pub start_menu_shortcut: Option<String>,
     pub desktop_shortcut: Option<String>,
     pub autostart_method: Option<String>,
@@ -99,6 +130,8 @@ pub struct UninstallOptions {
     pub no_autostart: bool,
     pub no_register: bool,
     pub custom_config_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub defer_uninstaller_self_delete: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -193,17 +226,51 @@ pub fn format_uninstall_registry_metadata(
     }
 }
 
-pub fn execute_install<F>(opts: &InstallOptions, on_progress: F) -> Result<InstallReport>
+/// Installs MyGiga from an in-memory payload slice (`MGPKV1` archive or raw `MZ` PE executable).
+pub fn execute_install_from_bytes<F>(
+    opts: &InstallOptions,
+    payload_real_flag: bool,
+    payload_bytes: &[u8],
+    installer_source_exe: &Path,
+    on_progress: F,
+) -> Result<InstallReport>
 where
     F: FnMut(f32, &str),
 {
-    let self_exe =
-        std::env::current_exe().context("Impossible de déterminer l'exécutable courant")?;
     execute_install_internal(
         opts,
-        is_payload_real(),
-        EMBEDDED_PAYLOAD,
-        &self_exe,
+        payload_real_flag,
+        payload_bytes,
+        installer_source_exe,
+        is_elevated_admin(),
+        on_progress,
+    )
+}
+
+/// Installs MyGiga from a staged `MGPKV1` bundle file, raw PE file, or unpacked directory path.
+pub fn execute_install_from_path<F>(
+    opts: &InstallOptions,
+    payload_path: &Path,
+    installer_source_exe: &Path,
+    on_progress: F,
+) -> Result<InstallReport>
+where
+    F: FnMut(f32, &str),
+{
+    let payload_bytes = if payload_path.is_dir() {
+        pack_directory(payload_path)?
+    } else if payload_path.is_file() {
+        fs::read(payload_path)
+            .with_context(|| format!("Failed to read payload at {}", payload_path.display()))?
+    } else {
+        bail!("Payload path does not exist: {}", payload_path.display());
+    };
+    let payload_real_flag = payload_bytes != PLACEHOLDER_MARKER;
+    execute_install_internal(
+        opts,
+        payload_real_flag,
+        &payload_bytes,
+        installer_source_exe,
         is_elevated_admin(),
         on_progress,
     )
@@ -228,7 +295,7 @@ where
 
     record_step(
         0.05,
-        "Vérification de l'intégrité de la charge utile MyGiga.exe...".to_string(),
+        "Verifying MyGiga release payload integrity...".to_string(),
     );
     validate_production_payload(payload_real_flag, payload_bytes)?;
     let payload_sha = sha256_hex(payload_bytes);
@@ -236,11 +303,14 @@ where
     let install_dir = &opts.install_dir;
     record_step(
         0.15,
-        format!("Préparation du dossier {}...", install_dir.display()),
+        format!(
+            "Preparing installation directory {}...",
+            install_dir.display()
+        ),
     );
     fs::create_dir_all(install_dir).with_context(|| {
         format!(
-            "Impossible de créer le dossier d'installation {} (droits Administrateur requis ?)",
+            "Unable to create installation directory {} (Administrator rights required?)",
             install_dir.display()
         )
     })?;
@@ -257,29 +327,42 @@ where
     if stopped > 0 {
         record_step(
             0.25,
-            format!("Instances MyGiga / GigaHelper arrêtées ({stopped} processus)."),
+            format!("Stopped running MyGiga / legacy instances ({stopped} process(es))."),
         );
     }
 
     record_step(
         0.38,
         format!(
-            "Extraction de MyGiga.exe ({:.2} Mo)...",
+            "Extracting MyGiga runtime ({:.2} MB)...",
             (payload_bytes.len() as f64) / (1024.0 * 1024.0)
         ),
     );
-    fs::write(&target_exe, payload_bytes)
-        .with_context(|| format!("Impossible d'écrire {}", target_exe.display()))?;
+    let (installed_files, total_extracted_bytes) = if is_mgpk_v1(payload_bytes) {
+        let extracted = unpack_mgpk_to_dir(payload_bytes, install_dir)?;
+        let mut total = 0u64;
+        let mut paths = Vec::with_capacity(extracted.len());
+        for p in extracted {
+            total = total.saturating_add(fs::metadata(&p).map(|m| m.len()).unwrap_or(0));
+            paths.push(normalize_win32_path_string(&p));
+        }
+        (paths, total)
+    } else {
+        fs::write(&target_exe, payload_bytes)
+            .with_context(|| format!("Unable to write {}", target_exe.display()))?;
+        (
+            vec![normalize_win32_path_string(&target_exe)],
+            payload_bytes.len() as u64,
+        )
+    };
 
-    record_step(
-        0.52,
-        "Installation du désinstallateur Uninstall.exe...".to_string(),
-    );
-    if normalize_path_for_compare(installer_source_exe)
-        != normalize_path_for_compare(&target_uninstaller)
+    record_step(0.52, "Installing Uninstall.exe...".to_string());
+    if installer_source_exe.is_file()
+        && normalize_path_for_compare(installer_source_exe)
+            != normalize_path_for_compare(&target_uninstaller)
     {
         fs::copy(installer_source_exe, &target_uninstaller)
-            .with_context(|| format!("Impossible de copier {}", target_uninstaller.display()))?;
+            .with_context(|| format!("Unable to copy {}", target_uninstaller.display()))?;
     }
 
     let mut manifest = InstallManifest {
@@ -287,21 +370,19 @@ where
         version: APP_VERSION.to_string(),
         install_dir: normalize_win32_path_string(install_dir),
         payload_sha256: payload_sha.clone(),
+        installed_files: installed_files.clone(),
         ..Default::default()
     };
 
     if opts.start_menu_shortcut {
         if let Some(programs_dir) = known_folder_start_menu_programs(is_admin) {
             let lnk = programs_dir.join("MyGiga.lnk");
-            record_step(
-                0.62,
-                "Création du raccourci dans le Menu Démarrer...".to_string(),
-            );
+            record_step(0.62, "Creating Start Menu shortcut...".to_string());
             create_shortcut_lnk(
                 &lnk,
                 &target_exe,
                 install_dir,
-                "MyGiga — Suite matérielle, ventilateurs & overclocking Gigabyte Gaming A16",
+                "MyGiga — Hardware, fan curves & overclocking suite for Gigabyte Gaming A16",
             )?;
             manifest.created_start_menu_shortcut = Some(normalize_win32_path_string(&lnk));
         }
@@ -310,12 +391,12 @@ where
     if opts.desktop_shortcut {
         if let Some(desktop_dir) = known_folder_desktop() {
             let lnk = desktop_dir.join("MyGiga.lnk");
-            record_step(0.70, "Création du raccourci sur le Bureau...".to_string());
+            record_step(0.70, "Creating Desktop shortcut...".to_string());
             create_shortcut_lnk(
                 &lnk,
                 &target_exe,
                 install_dir,
-                "MyGiga — Suite matérielle, ventilateurs & overclocking Gigabyte Gaming A16",
+                "MyGiga — Hardware, fan curves & overclocking suite for Gigabyte Gaming A16",
             )?;
             manifest.created_desktop_shortcut = Some(normalize_win32_path_string(&lnk));
         }
@@ -324,7 +405,7 @@ where
     if opts.autostart_windows {
         record_step(
             0.78,
-            "Configuration du démarrage automatique Windows sans popup UAC...".to_string(),
+            "Configuring UAC-free Windows autostart...".to_string(),
         );
         let method = register_autostart(&target_exe, is_admin)?;
         manifest.registered_autostart = true;
@@ -334,7 +415,7 @@ where
     if opts.force_igpu {
         record_step(
             0.85,
-            "Enregistrement de l'affinité graphique iGPU (GpuPreference=1;)...".to_string(),
+            "Registering Intel UHD iGPU rendering affinity (GpuPreference=1;)...".to_string(),
         );
         register_igpu_preference(&target_exe)?;
         manifest.registered_igpu = true;
@@ -343,12 +424,12 @@ where
     if opts.register_uninstall {
         record_step(
             0.91,
-            "Enregistrement dans les Applications installées Windows 11...".to_string(),
+            "Registering in Windows 11 Installed Apps...".to_string(),
         );
         let uninst_size = fs::metadata(&target_uninstaller)
             .map(|m| m.len())
             .unwrap_or(0);
-        let total_bytes = (payload_bytes.len() as u64).saturating_add(uninst_size);
+        let total_bytes = total_extracted_bytes.saturating_add(uninst_size);
         let meta = format_uninstall_registry_metadata(install_dir, total_bytes);
         let hive = write_uninstall_registry_entry(&meta, is_admin)?;
         manifest.registered_uninstall_key = true;
@@ -358,14 +439,11 @@ where
     let manifest_path = install_dir.join(MANIFEST_FILE_NAME);
     let manifest_json = serde_json::to_string_pretty(&manifest)?;
     fs::write(&manifest_path, manifest_json.as_bytes())
-        .with_context(|| format!("Impossible d'écrire {}", manifest_path.display()))?;
+        .with_context(|| format!("Unable to write {}", manifest_path.display()))?;
 
     let mut gimate_unpinned = false;
     if opts.unpin_gimate {
-        record_step(
-            0.95,
-            "Désépinglage automatique de GiMATE de la barre des tâches...".to_string(),
-        );
+        record_step(0.95, "Unpinning GiMATE from taskbar...".to_string());
         if let Ok(out) = hidden_command(&target_exe.to_string_lossy())
             .arg("--unpin-gimate")
             .current_dir(install_dir)
@@ -377,7 +455,7 @@ where
 
     let mut launched = false;
     if opts.launch_after_install {
-        record_step(0.98, "Lancement de MyGiga...".to_string());
+        record_step(0.98, "Launching MyGiga...".to_string());
         if hidden_command(&target_exe.to_string_lossy())
             .current_dir(install_dir)
             .spawn()
@@ -389,7 +467,7 @@ where
 
     record_step(
         1.0,
-        "Installation de MyGiga terminée avec succès.".to_string(),
+        "MyGiga installation completed successfully.".to_string(),
     );
 
     Ok(InstallReport {
@@ -401,6 +479,7 @@ where
         uninstaller_exe: normalize_win32_path_string(&target_uninstaller),
         payload_size_bytes: payload_bytes.len(),
         payload_sha256: payload_sha,
+        installed_files,
         start_menu_shortcut: manifest.created_start_menu_shortcut,
         desktop_shortcut: manifest.created_desktop_shortcut,
         autostart_method: manifest.autostart_method,
@@ -408,210 +487,6 @@ where
         uninstall_registry_hive: manifest.uninstall_hive,
         gimate_unpinned,
         launched,
-        steps,
-    })
-}
-
-pub fn execute_uninstall<F>(opts: &UninstallOptions, on_progress: F) -> Result<UninstallReport>
-where
-    F: FnMut(f32, &str),
-{
-    let self_exe = std::env::current_exe().unwrap_or_default();
-    execute_uninstall_internal(opts, &self_exe, is_elevated_admin(), on_progress)
-}
-
-pub(super) fn execute_uninstall_internal<F>(
-    opts: &UninstallOptions,
-    current_exe: &Path,
-    is_admin: bool,
-    mut on_progress: F,
-) -> Result<UninstallReport>
-where
-    F: FnMut(f32, &str),
-{
-    let mut steps = Vec::new();
-    let mut record_step = |pct: f32, msg: String| {
-        on_progress(pct, &msg);
-        steps.push(msg);
-    };
-
-    let install_dir = &opts.install_dir;
-    let target_exe = install_dir.join(INSTALLED_EXE_NAME);
-    let target_uninstaller = install_dir.join(UNINSTALLER_EXE_NAME);
-    let manifest_path = install_dir.join(MANIFEST_FILE_NAME);
-
-    record_step(
-        0.10,
-        format!(
-            "Inspection de l'installation dans {}...",
-            install_dir.display()
-        ),
-    );
-
-    let manifest: Option<InstallManifest> = fs::read_to_string(&manifest_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok());
-
-    record_step(
-        0.22,
-        "Arrêt de MyGiga s'il est en cours d'exécution...".to_string(),
-    );
-    let stopped_processes = stop_running_exe_at_path(&target_exe);
-
-    let mut removed_shortcuts = Vec::new();
-    if !opts.no_shortcuts {
-        let should_check_shortcuts = manifest
-            .as_ref()
-            .map(|m| {
-                m.created_start_menu_shortcut.is_some() || m.created_desktop_shortcut.is_some()
-            })
-            .unwrap_or(true);
-
-        if should_check_shortcuts {
-            record_step(
-                0.38,
-                "Suppression des raccourcis Bureau et Menu Démarrer...".to_string(),
-            );
-            let mut candidates: Vec<PathBuf> = Vec::new();
-            if let Some(m) = &manifest {
-                if let Some(sm) = &m.created_start_menu_shortcut {
-                    candidates.push(PathBuf::from(sm));
-                }
-                if let Some(dk) = &m.created_desktop_shortcut {
-                    candidates.push(PathBuf::from(dk));
-                }
-            } else {
-                if let Some(dk) = known_folder_desktop() {
-                    candidates.push(dk.join("MyGiga.lnk"));
-                }
-                if let Some(sm) = known_folder_start_menu_programs(is_admin) {
-                    candidates.push(sm.join("MyGiga.lnk"));
-                }
-                if let Some(sm_user) = known_folder_start_menu_programs(false) {
-                    candidates.push(sm_user.join("MyGiga.lnk"));
-                }
-            }
-
-            let target_exe_norm = normalize_path_for_compare(&target_exe);
-            for lnk in candidates {
-                if lnk.is_file() {
-                    let matches_target = read_shortcut_target(&lnk)
-                        .map(|t| normalize_path_for_compare(&t) == target_exe_norm)
-                        .unwrap_or(manifest.is_some());
-                    if matches_target && fs::remove_file(&lnk).is_ok() {
-                        removed_shortcuts.push(normalize_win32_path_string(&lnk));
-                    }
-                }
-            }
-        }
-    }
-
-    let mut removed_autostart = false;
-    if !opts.no_autostart
-        && manifest
-            .as_ref()
-            .map(|m| m.registered_autostart)
-            .unwrap_or(false)
-    {
-        record_step(
-            0.52,
-            "Suppression de la tâche de démarrage automatique...".to_string(),
-        );
-        unregister_autostart(is_admin);
-        removed_autostart = true;
-    }
-
-    let mut removed_igpu_pref = false;
-    let mut removed_uninstall_registry = false;
-    if !opts.no_register {
-        if manifest
-            .as_ref()
-            .map(|m| m.registered_igpu)
-            .unwrap_or(false)
-        {
-            record_step(
-                0.65,
-                "Nettoyage de la préférence graphique DirectX iGPU...".to_string(),
-            );
-            unregister_igpu_preference(&target_exe);
-            removed_igpu_pref = true;
-        }
-
-        if manifest
-            .as_ref()
-            .map(|m| m.registered_uninstall_key)
-            .unwrap_or(true)
-        {
-            record_step(
-                0.76,
-                "Suppression de l'entrée Applications installées Windows 11...".to_string(),
-            );
-            removed_uninstall_registry = remove_uninstall_registry_entry_matching(install_dir);
-        }
-    }
-
-    let mut purged_config_dir = None;
-    if opts.purge_config {
-        if let Some(cfg_dir) = opts
-            .custom_config_dir
-            .clone()
-            .or_else(default_appdata_config_dir)
-        {
-            if cfg_dir.is_dir() {
-                record_step(
-                    0.85,
-                    format!(
-                        "Suppression des profils et courbes enregistrés ({})...",
-                        cfg_dir.display()
-                    ),
-                );
-                if fs::remove_dir_all(&cfg_dir).is_ok() {
-                    purged_config_dir = Some(normalize_win32_path_string(&cfg_dir));
-                }
-            }
-        }
-    }
-
-    record_step(0.93, "Suppression des exécutables MyGiga...".to_string());
-    let mut removed_files = Vec::new();
-    for file in [&target_exe, &manifest_path] {
-        if file.is_file() && fs::remove_file(file).is_ok() {
-            removed_files.push(normalize_win32_path_string(file));
-        }
-    }
-
-    let running_from_target_uninstaller = !current_exe.as_os_str().is_empty()
-        && target_uninstaller.is_file()
-        && normalize_path_for_compare(current_exe)
-            == normalize_path_for_compare(&target_uninstaller);
-
-    let mut scheduled_self_delete = false;
-    if running_from_target_uninstaller {
-        schedule_self_delete_on_exit(&target_uninstaller, install_dir);
-        scheduled_self_delete = true;
-    } else {
-        if target_uninstaller.is_file() && fs::remove_file(&target_uninstaller).is_ok() {
-            removed_files.push(normalize_win32_path_string(&target_uninstaller));
-        }
-        let _ = fs::remove_dir(install_dir);
-    }
-
-    record_step(
-        1.0,
-        "Désinstallation de MyGiga terminée proprement.".to_string(),
-    );
-
-    Ok(UninstallReport {
-        success: true,
-        install_dir: normalize_win32_path_string(install_dir),
-        stopped_processes,
-        removed_files,
-        removed_shortcuts,
-        removed_autostart,
-        removed_igpu_pref,
-        removed_uninstall_registry,
-        purged_config_dir,
-        scheduled_self_delete,
         steps,
     })
 }

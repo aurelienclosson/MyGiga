@@ -13,10 +13,15 @@
 use super::acl::{
     apply_admin_protected_file_acl, ensure_admin_protected_dir, verify_admin_only_dacl,
 };
-use super::{
-    parse_minisign_pubkey, sha256_file, verify_minisign_bytes, ParsedSemVer, ReleaseChannel,
-    UpdateError, MYGIGA_UPDATER_PUBKEY_B64,
+use super::companion::{extract_mgpktail_companions, same_directory};
+pub use super::companion::{
+    sync_companion_dlls_by_sha256, sync_data_dir_by_sha256, write_atomic_bytes,
 };
+use super::{
+    parse_minisign_pubkey, verify_minisign_bytes, ParsedSemVer, ReleaseChannel, UpdateError,
+    MYGIGA_UPDATER_PUBKEY_B64,
+};
+use crate::bundle::{has_mgpktail_trailer, parse_mgpktail_companion};
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -92,116 +97,6 @@ pub fn wait_for_previous_instance() {
         }
     }
     std::thread::sleep(Duration::from_millis(250));
-}
-
-/// Atomically writes `contents` to `target` via `<target>.tmp.<pid>` + `sync_all()` + `rename`,
-/// optionally applying `ADMIN_ONLY_FILE_SDDL` when `enforce_admin_acl` is `true`.
-pub fn write_atomic_bytes(
-    target: &Path,
-    contents: &[u8],
-    enforce_admin_acl: bool,
-) -> Result<(), UpdateError> {
-    let file_name = target
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("artifact");
-    let tmp_name = format!("{file_name}.tmp.{}", std::process::id());
-    let tmp_path = target.with_file_name(tmp_name);
-
-    {
-        let mut f = File::create(&tmp_path).map_err(|e| {
-            UpdateError::Io(format!("création temporaire {} : {e}", tmp_path.display()))
-        })?;
-        f.write_all(contents).map_err(|e| {
-            UpdateError::Io(format!("écriture temporaire {} : {e}", tmp_path.display()))
-        })?;
-        f.sync_all()
-            .map_err(|e| UpdateError::Io(format!("sync_all {} : {e}", tmp_path.display())))?;
-    }
-
-    if enforce_admin_acl {
-        if let Err(e) = apply_admin_protected_file_acl(&tmp_path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(e);
-        }
-    }
-
-    if let Err(e) = fs::rename(&tmp_path, target) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(UpdateError::Io(format!(
-            "renommage atomique {} -> {} : {e}",
-            tmp_path.display(),
-            target.display()
-        )));
-    }
-    Ok(())
-}
-
-/// Synchronizes all companion native `.dll` files from `source_dir` into `bin_dir` by comparing
-/// their **exact SHA-256 cryptographic digest** (never file size alone!). Returns the number of
-/// DLL files copied or replaced.
-pub fn sync_companion_dlls_by_sha256(
-    source_dir: &Path,
-    bin_dir: &Path,
-    enforce_admin_acl: bool,
-) -> Result<usize, UpdateError> {
-    if !source_dir.is_dir() || !bin_dir.is_dir() || same_directory(source_dir, bin_dir) {
-        return Ok(0);
-    }
-
-    let entries = fs::read_dir(source_dir).map_err(|e| {
-        UpdateError::Io(format!(
-            "lecture dossier package {} : {e}",
-            source_dir.display()
-        ))
-    })?;
-
-    let mut updated_count = 0usize;
-    for entry in entries.flatten() {
-        let src_path = entry.path();
-        if !src_path.is_file() {
-            continue;
-        }
-        let is_dll = src_path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| ext.eq_ignore_ascii_case("dll"))
-            .unwrap_or(false);
-        if !is_dll {
-            continue;
-        }
-
-        let Some(name) = src_path.file_name() else {
-            continue;
-        };
-        let dst_path = bin_dir.join(name);
-
-        let needs_copy = if dst_path.is_file() {
-            let src_hash = sha256_file(&src_path)?;
-            let dst_hash = sha256_file(&dst_path).unwrap_or_default();
-            src_hash != dst_hash
-        } else {
-            true
-        };
-
-        if needs_copy {
-            let bytes = fs::read(&src_path).map_err(|e| {
-                UpdateError::Io(format!("lecture DLL {} : {e}", src_path.display()))
-            })?;
-            write_atomic_bytes(&dst_path, &bytes, enforce_admin_acl)?;
-            updated_count += 1;
-        }
-    }
-
-    Ok(updated_count)
-}
-
-fn same_directory(a: &Path, b: &Path) -> bool {
-    let ca = fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
-    let cb = fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
-    ca.to_string_lossy()
-        .trim_end_matches(['\\', '/'])
-        .eq_ignore_ascii_case(cb.to_string_lossy().trim_end_matches(['\\', '/']))
 }
 
 fn is_exe_inside_dir(exe_path: &Path, dir: &Path) -> bool {
@@ -290,17 +185,18 @@ pub fn evaluate_shadow_delegation_in_dir(
         cur_dir.to_string_lossy().as_bytes(),
         enforce_admin_acl,
     );
-    let _ = sync_companion_dlls_by_sha256(cur_dir, bin_dir, enforce_admin_acl);
 
     let ver_path = bin_dir.join("version.txt");
     let shadow_exe = bin_dir.join(exe_name);
     let shadow_sig = bin_dir.join(format!("{exe_name}.sig"));
 
     if !ver_path.is_file() || !shadow_exe.is_file() || !shadow_sig.is_file() {
+        let _ = sync_companion_dlls_by_sha256(cur_dir, bin_dir, enforce_admin_acl);
         return ShadowDecision::ContinueCurrent;
     }
 
     let Ok(raw_ver) = fs::read_to_string(&ver_path) else {
+        let _ = sync_companion_dlls_by_sha256(cur_dir, bin_dir, enforce_admin_acl);
         return ShadowDecision::ContinueCurrent;
     };
     let Some(shadow_ver) = ParsedSemVer::parse(&raw_ver) else {
@@ -309,6 +205,7 @@ pub fn evaluate_shadow_delegation_in_dir(
     };
 
     if shadow_ver <= current_version {
+        let _ = sync_companion_dlls_by_sha256(cur_dir, bin_dir, enforce_admin_acl);
         return ShadowDecision::ContinueCurrent;
     }
 
@@ -338,6 +235,14 @@ pub fn evaluate_shadow_delegation_in_dir(
     if let Err(err) = verify_minisign_bytes(&bin_bytes, &sig_str, pubkey_spec) {
         purge_untrusted_shadow_files(bin_dir, exe_name);
         return ShadowDecision::PurgedTamperedShadow(err.to_string());
+    }
+
+    if !has_mgpktail_trailer(&bin_bytes) {
+        let _ = sync_companion_dlls_by_sha256(cur_dir, bin_dir, enforce_admin_acl);
+        let cur_data = cur_dir.join("data");
+        if cur_data.is_dir() {
+            let _ = sync_data_dir_by_sha256(&cur_data, &bin_dir.join("data"), enforce_admin_acl);
+        }
     }
 
     ShadowDecision::Delegate {
@@ -493,7 +398,20 @@ pub fn stage_verified_shadow_binary_in_dir(
                 src_dir.to_string_lossy().as_bytes(),
                 enforce_admin_acl,
             );
+        }
+    }
+
+    let tail_entries = parse_mgpktail_companion(verified_bytes)
+        .map_err(|e| UpdateError::Io(format!("extraction compagnon MGPKTAIL impossible : {e}")))?;
+    if let Some(entries) = tail_entries {
+        extract_mgpktail_companions(bin_dir, exe_name, &entries, enforce_admin_acl)?;
+    } else if let Some(src_dir) = package_source_dir {
+        if !same_directory(src_dir, bin_dir) {
             sync_companion_dlls_by_sha256(src_dir, bin_dir, enforce_admin_acl)?;
+            let src_data = src_dir.join("data");
+            if src_data.is_dir() {
+                sync_data_dir_by_sha256(&src_data, &bin_dir.join("data"), enforce_admin_acl)?;
+            }
         }
     }
 

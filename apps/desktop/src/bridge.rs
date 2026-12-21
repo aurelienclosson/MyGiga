@@ -9,7 +9,6 @@ use crate::config::{
     SavedManualFanCurve, SavedOverclock,
 };
 use crate::i18n::{hw_error_text, tr, Language};
-use eframe::egui;
 use mygigacore::hw::{
     BatteryChargeLimit, CurvePoint, FanMode, HardwareCapabilities, HardwareController,
     HardwareTelemetry, KeyboardBacklightConfig, LightingEffect, ManualCurveStatus,
@@ -306,11 +305,7 @@ pub struct SensorPoller {
 }
 
 impl SensorPoller {
-    pub fn start(
-        hw_ctrl: HardwareController,
-        initial_visible: bool,
-        egui_ctx: egui::Context,
-    ) -> Self {
+    pub fn start(hw_ctrl: HardwareController, initial_visible: bool) -> Self {
         let initial_display = get_internal_display_info().ok();
         let initial_cpu_power = read_cpu_power_state().ok();
         let initial_freq_cap = read_cpu_max_frequency_mhz().map(|(ac, _)| ac).unwrap_or(0);
@@ -392,12 +387,25 @@ impl SensorPoller {
                     snap.on_ac = on_ac;
                     snap.updated_at = Some(Instant::now());
                 }
-
-                egui_ctx.request_repaint();
             })
             .ok();
 
         Self { state, ctrl }
+    }
+
+    #[cfg(test)]
+    pub fn stopped_for_test() -> Self {
+        Self {
+            state: Arc::new(Mutex::new(LiveTelemetrySnapshot::default())),
+            ctrl: Arc::new((
+                Mutex::new(PollerControl {
+                    visible: false,
+                    force_wake: false,
+                    shutdown: true,
+                }),
+                Condvar::new(),
+            )),
+        }
     }
 
     pub fn snapshot(&self) -> LiveTelemetrySnapshot {

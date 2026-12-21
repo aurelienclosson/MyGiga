@@ -1,0 +1,32 @@
+name: mygiga_desktop
+description: "MyGiga — Native Material Design 3 hardware control studio for Gigabyte Gaming A16."
+publish_to: 'none'
+version: 2.1.0+1
+
+environment:
+  sdk: '>=3.10.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  ffi: ^2.2.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/roboto_regular.ttf
+          weight: 400
+        - asset: assets/fonts/roboto_medium.ttf
+          weight: 500
+    - family: MaterialSymbolsRounded
+      fonts:
+        - asset: assets/fonts/material_symbols_rounded.ttf

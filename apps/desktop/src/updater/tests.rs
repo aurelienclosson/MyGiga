@@ -419,3 +419,93 @@ fn manifest_evaluation_and_transient_retry_backoff_invariants() {
     assert_eq!(bad_calls, 1);
     assert_eq!(err.code(), "update_http_status");
 }
+
+#[test]
+fn mgpktail_shadow_staging_preserves_verbatim_sig_and_extracts_companions() {
+    let root = std::env::temp_dir().join(format!("mygiga_mgpktail_ut_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let pkg_dir = root.join("pkg");
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&pkg_dir).unwrap();
+    fs::create_dir_all(&bin_dir).unwrap();
+
+    // Older v2.0.0 launcher & DLL in package_dir
+    let launcher_exe = pkg_dir.join("MyGiga.exe");
+    fs::write(&launcher_exe, b"MZ_launcher_v2.0.0").unwrap();
+    fs::write(pkg_dir.join("mygigadesktop.dll"), b"OLD_DESKTOP_DLL_V200").unwrap();
+    fs::write(pkg_dir.join("flutter_windows.dll"), b"OLD_FLUTTER_DLL_V200").unwrap();
+
+    // Newer v2.1.0 PE + MGPKV1 companion bundle + MGPKTAIL trailer signed as a single unit
+    let new_pe = b"MZ_shadow_binary_v2.1.0_pe";
+    let new_desktop_dll = b"NEW_DESKTOP_DLL_V210";
+    let new_flutter_dll = b"NEW_FLUTTER_DLL_V210";
+    let new_icu = b"NEW_ICU_DAT_V210";
+    let new_asset = b"NEW_ASSET_BLOB_V210";
+
+    let signed_payload = crate::bundle::append_mgpk_tail(
+        new_pe,
+        &[
+            ("flutter_windows.dll", new_flutter_dll),
+            ("mygigadesktop.dll", new_desktop_dll),
+            ("data/icudtl.dat", new_icu),
+            ("data/flutter_assets/kernel_blob.bin", new_asset),
+        ],
+    )
+    .unwrap();
+
+    let (pk_b64, sig_raw, _sig_b64) = sign_ephemeral_ed(&signed_payload);
+    stage_verified_shadow_binary_in_dir(
+        &bin_dir,
+        "MyGiga.exe",
+        &signed_payload,
+        &sig_raw,
+        "2.1.0",
+        Some(&pkg_dir),
+        false,
+    )
+    .unwrap();
+
+    // Full MyGiga.exe bytes must remain bit-for-bit identical for Minisign re-verification
+    assert_eq!(
+        fs::read(bin_dir.join("MyGiga.exe")).unwrap(),
+        signed_payload
+    );
+    assert_eq!(
+        fs::read(bin_dir.join("flutter_windows.dll")).unwrap(),
+        new_flutter_dll
+    );
+    assert_eq!(
+        fs::read(bin_dir.join("mygigadesktop.dll")).unwrap(),
+        new_desktop_dll
+    );
+    assert_eq!(fs::read(bin_dir.join("data/icudtl.dat")).unwrap(), new_icu);
+    assert_eq!(
+        fs::read(bin_dir.join("data/flutter_assets/kernel_blob.bin")).unwrap(),
+        new_asset
+    );
+
+    // Delegation from older v2.0.0 launcher must verify signature AND keep v2.1.0 DLLs intact!
+    let decision = evaluate_shadow_delegation_in_dir(
+        &launcher_exe,
+        ParsedSemVer::parse("2.0.0").unwrap(),
+        &bin_dir,
+        "MyGiga.exe",
+        &pk_b64,
+        false,
+        false,
+    );
+    assert!(matches!(
+        decision,
+        ShadowDecision::Delegate {
+            shadow_version,
+            ..
+        } if shadow_version == ParsedSemVer::parse("2.1.0").unwrap()
+    ));
+    assert_eq!(
+        fs::read(bin_dir.join("mygigadesktop.dll")).unwrap(),
+        new_desktop_dll,
+        "evaluate_shadow_delegation_in_dir must not overwrite newer MGPKTAIL companion DLLs"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

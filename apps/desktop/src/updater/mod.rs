@@ -3,6 +3,7 @@
 
 pub mod acl;
 pub mod client;
+pub mod companion;
 pub mod controller;
 pub mod postpone;
 pub mod shadow;
@@ -138,6 +139,37 @@ impl UpdateError {
             Self::InvalidSignature(_) => "update_invalid_signature",
             Self::UntrustedAcl(_) => "update_untrusted_acl",
             Self::Io(_) => "update_io_error",
+        }
+    }
+
+    pub fn error_kind(&self) -> &'static str {
+        match self {
+            Self::UnpinnedHost(_) => "unpinned_host",
+            Self::TransientNetwork(_) => "transient_network",
+            Self::HttpStatus { .. } => "http_status",
+            Self::InvalidManifest(_) => "invalid_manifest",
+            Self::InvalidSignature(_) => "invalid_signature",
+            Self::UntrustedAcl(_) => "untrusted_acl",
+            Self::Io(_) => "io",
+        }
+    }
+
+    pub fn http_status(&self) -> Option<u16> {
+        match self {
+            Self::HttpStatus { code, .. } => u16::try_from(*code).ok(),
+            _ => None,
+        }
+    }
+
+    pub fn detail(&self) -> Option<String> {
+        match self {
+            Self::UnpinnedHost(d)
+            | Self::TransientNetwork(d)
+            | Self::InvalidManifest(d)
+            | Self::InvalidSignature(d)
+            | Self::UntrustedAcl(d)
+            | Self::Io(d) => Some(d.clone()),
+            Self::HttpStatus { message, .. } => Some(message.clone()),
         }
     }
 

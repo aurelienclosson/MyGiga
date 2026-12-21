@@ -8,13 +8,12 @@ pub mod registry;
 pub use self::registry::*;
 
 use anyhow::{anyhow, bail, Context, Result};
-use eframe::egui;
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use windows::core::{Interface, GUID, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, MAX_PATH, RECT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, MAX_PATH};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
@@ -31,15 +30,12 @@ use windows::Win32::System::Threading::{
     WaitForSingleObject, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_Programs, FileOpenDialog, IFileOpenDialog,
     IShellItem, IShellLinkW, SHCreateItemFromParsingName, SHGetKnownFolderPath, ShellExecuteW,
     ShellLink, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, KF_FLAG_DEFAULT, SIGDN_FILESYSPATH,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW, SPI_GETWORKAREA, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 pub const CREATE_NO_WINDOW_FLAG: u32 = 0x0800_0000;
 
@@ -135,50 +131,6 @@ pub fn relaunch_as_admin(extra_args: &[String]) -> Result<bool> {
         Ok(false)
     } else {
         bail!("Échec ShellExecuteW(runas), code Win32={code}");
-    }
-}
-
-/// Computes a centered viewport inside the primary work area (`SPI_GETWORKAREA`, HiDPI-safe),
-/// reserving the outer Win32 titlebar and frame so the window never overlaps the taskbar.
-pub fn compute_centered_window(desired_w: f32, desired_h: f32) -> (egui::Pos2, egui::Vec2) {
-    const TITLEBAR_PT: f32 = 38.0;
-    const FRAME_W_PT: f32 = 16.0;
-
-    unsafe {
-        let mut work_rect = RECT::default();
-        let ok = SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some((&mut work_rect as *mut RECT).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok();
-
-        let dpi = GetDpiForSystem();
-        let scale = if dpi >= 96 { (dpi as f32) / 96.0 } else { 1.0 };
-
-        if ok && work_rect.right > work_rect.left && work_rect.bottom > work_rect.top {
-            let left_pt = (work_rect.left as f32) / scale;
-            let top_pt = (work_rect.top as f32) / scale;
-            let right_pt = (work_rect.right as f32) / scale;
-            let bottom_pt = (work_rect.bottom as f32) / scale;
-
-            let avail_w = (right_pt - left_pt - 24.0 - FRAME_W_PT).max(420.0);
-            let avail_h = (bottom_pt - top_pt - 24.0 - TITLEBAR_PT).max(380.0);
-
-            let final_w = desired_w.min(avail_w);
-            let final_h = desired_h.min(avail_h);
-
-            let total_w = final_w + FRAME_W_PT;
-            let total_h = final_h + TITLEBAR_PT;
-
-            let x = (left_pt + ((right_pt - left_pt) - total_w) * 0.5).max(left_pt + 8.0);
-            let y = (top_pt + ((bottom_pt - top_pt) - total_h) * 0.5).max(top_pt + 8.0);
-
-            (egui::pos2(x, y), egui::vec2(final_w, final_h))
-        } else {
-            (egui::pos2(420.0, 180.0), egui::vec2(desired_w, desired_h))
-        }
     }
 }
 
@@ -496,14 +448,6 @@ pub fn normalize_path_for_compare(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn centered_window_stays_inside_positive_workarea() {
-        let (pos, size) = compute_centered_window(576.0, 648.0);
-        assert!(size.x >= 420.0 && size.x <= 576.0);
-        assert!(size.y >= 380.0 && size.y <= 648.0);
-        assert!(pos.x >= 0.0 && pos.y >= 0.0);
-    }
 
     #[test]
     fn com_shortcut_lnk_creation_and_readback_in_temp_dir() {

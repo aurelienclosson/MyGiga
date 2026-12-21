@@ -1,6 +1,6 @@
 [package]
 name = "mygigacore"
-version = "2.0.0"
+version = "2.1.0"
 description = "MyGiga pure-Rust hardware, thermal, overclocking, driver, and Windows performance domain core"
 authors = ["Aurélien Closson <aurelien@seaow.com>"]
 edition = "2021"
