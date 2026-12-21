@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn official_minisign_pubkey_parses_across_all_three_encodings() {
-        let raw_b64 = "RWRRgC9NnntsobIqXhnCgAiv0UjhLCPj8taGs33BsukBY0yyl3r+H0U7";
+        let raw_b64 = "RWQ/2t5q6fsdSPNaaDUO+hdLt9GqzAJ0o+IBqDOPJ3rOyfEImkKcZy4d";
         assert!(parse_minisign_pubkey(raw_b64).is_some());
         let box_str = format!(
             "untrusted comment: minisign public key: {DEFAULT_MYGIGA_UPDATER_KEY_ID}\n{raw_b64}\n"

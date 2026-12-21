@@ -12,7 +12,7 @@
 param(
     [string]$DistDir = '',
     [string]$ServerUrl = 'https://vault.seaow.com',
-    [string]$ItemName = 'MyGiga Signing Keys',
+    [string]$ItemName = 'Seaow Music Signing Keys',
     [string]$KeyField = 'minisign_key',
     [string]$PassphraseField = 'passphrase',
     [string]$OutOfTreeKeyPath = '',
@@ -386,7 +386,7 @@ try {
         } elseif (-not [string]::IsNullOrWhiteSpace($ItemName)) {
             $ItemName.Trim()
         } else {
-            'MyGiga Signing Keys'
+            'Seaow Music Signing Keys'
         }
 
         $bwItem = $null
@@ -398,7 +398,7 @@ try {
         }
 
         if ($null -eq $bwItem) {
-            $searchTerms = @($lookupQuery, 'MyGiga Signing Keys', 'mygiga', 'minisign') | Select-Object -Unique
+            $searchTerms = @($lookupQuery, 'Seaow Music Signing Keys', 'MyGiga Signing Keys', 'mygiga', 'minisign') | Select-Object -Unique
             foreach ($term in $searchTerms) {
                 if ([string]::IsNullOrWhiteSpace($term)) { continue }
                 $listJson = & $bwExe list items --search $term 2>$null

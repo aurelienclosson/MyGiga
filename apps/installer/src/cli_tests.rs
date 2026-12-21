@@ -158,7 +158,7 @@ fn minisign_verify_and_sign_cli_flags_parse() {
             "--verify-minisig",
             r"dist\MyGiga.exe",
             "--pubkey",
-            "RWRRgC9NnntsobIqXhnCgAiv0UjhLCPj8taGs33BsukBY0yyl3r+H0U7",
+            "RWQ/2t5q6fsdSPNaaDUO+hdLt9GqzAJ0o+IBqDOPJ3rOyfEImkKcZy4d",
         ],
     )
     .unwrap();
@@ -166,7 +166,7 @@ fn minisign_verify_and_sign_cli_flags_parse() {
         vm,
         InstallerMode::VerifyMinisig {
             file: PathBuf::from(r"dist\MyGiga.exe"),
-            pubkey: Some("RWRRgC9NnntsobIqXhnCgAiv0UjhLCPj8taGs33BsukBY0yyl3r+H0U7".to_string()),
+            pubkey: Some("RWQ/2t5q6fsdSPNaaDUO+hdLt9GqzAJ0o+IBqDOPJ3rOyfEImkKcZy4d".to_string()),
             sig_file: None,
             out_path: None,
         }

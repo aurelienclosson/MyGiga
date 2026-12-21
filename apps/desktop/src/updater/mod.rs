@@ -21,8 +21,8 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-/// Default dedicated `MyGiga` Minisign Ed25519 public key Key ID (`A16C7B9E4D2F8051`).
-pub const DEFAULT_MYGIGA_UPDATER_KEY_ID: &str = "A16C7B9E4D2F8051";
+/// Default `MyGiga` Minisign Ed25519 public key Key ID (`481DFBE96ADEDA3F`).
+pub const DEFAULT_MYGIGA_UPDATER_KEY_ID: &str = "481DFBE96ADEDA3F";
 
 /// Default dedicated `MyGiga` Base64-encoded Minisign Ed25519 public key box.
 ///
@@ -30,7 +30,7 @@ pub const DEFAULT_MYGIGA_UPDATER_KEY_ID: &str = "A16C7B9E4D2F8051";
 /// inject the production public key generated on the Zero-Trust `workspace` oracle
 /// (`seaowsign mygiga`). Never commit any private `.key` file to the repository.
 pub const DEFAULT_MYGIGA_UPDATER_PUBKEY_B64: &str =
-    "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEExNkM3QjlFNEQyRjgwNTEKUldSUmdDOU5ubnRzb2JJcVhobkNnQWl2MFVqaExDUGo4dGFHczMzQnN1a0JZMHl5bDNyK0gwVTcK";
+    "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ4MURGQkU5NkFERURBM0YKUldRLzJ0NXE2ZnNkU1BOYWFEVU8raGRMdDlHcXpBSjBvK0lCcURPUEozck95ZkVJbWtLY1p5NGQK";
 
 /// Compile-time Base64-encoded Minisign Ed25519 public key dedicated to `MyGiga`.
 pub const MYGIGA_UPDATER_PUBKEY_B64: &str = match option_env!("MYGIGA_UPDATER_PUBKEY_B64") {

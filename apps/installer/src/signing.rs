@@ -12,18 +12,18 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-/// Dedicated MyGiga Minisign Ed25519 Key ID (`A16C7B9E4D2F8051`), distinct from Seaow Music.
+/// Official MyGiga Minisign Ed25519 Key ID (`481DFBE96ADEDA3F`).
 #[cfg(test)]
-pub const OFFICIAL_MINISIGN_KEY_ID: &str = "A16C7B9E4D2F8051";
+pub const OFFICIAL_MINISIGN_KEY_ID: &str = "481DFBE96ADEDA3F";
 
-/// Dedicated MyGiga Minisign Ed25519 public key (1-line Base64).
+/// Official MyGiga Minisign Ed25519 public key (1-line Base64).
 #[cfg(test)]
 pub const OFFICIAL_MINISIGN_PUBKEY_RW: &str =
-    "RWRRgC9NnntsobIqXhnCgAiv0UjhLCPj8taGs33BsukBY0yyl3r+H0U7";
+    "RWQ/2t5q6fsdSPNaaDUO+hdLt9GqzAJ0o+IBqDOPJ3rOyfEImkKcZy4d";
 
-/// Default dedicated MyGiga Base64-wrapped Minisign trust anchor (`A16C7B9E4D2F8051`).
+/// Default MyGiga Base64-wrapped Minisign trust anchor (`481DFBE96ADEDA3F`).
 pub const DEFAULT_MYGIGA_MINISIGN_PUBKEY_B64: &str =
-    "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEExNkM3QjlFNEQyRjgwNTEKUldSUmdDOU5ubnRzb2JJcVhobkNnQWl2MFVqaExDUGo4dGFHczMzQnN1a0JZMHl5bDNyK0gwVTcK";
+    "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ4MURGQkU5NkFERURBM0YKUldRLzJ0NXE2ZnNkU1BOYWFEVU8raGRMdDlHcXpBSjBvK0lCcURPUEozck95ZkVJbWtLY1p5NGQK";
 
 /// Active embedded MyGiga Base64-wrapped Minisign trust anchor (supports compile-time
 /// `MYGIGA_UPDATER_PUBKEY_B64` / `MYGIGA_MINISIGN_PUBKEY` injection).
